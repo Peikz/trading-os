@@ -18,6 +18,7 @@ import io
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 import zipfile
@@ -299,7 +300,8 @@ def _main(argv: list[str] | None = None) -> int:
         have = set(args.existing.read_text().split()) if args.existing else set()
         items = plan(args.months, have, redo=args.redo, halves=args.halves)
         print(json.dumps({"include": items}))
-        status(f"GDELT: {len(items)} files to build, {len(have)} already uploaded")
+        # stdout carries only the matrix JSON (the workflow reads it); the count goes to stderr
+        print(f"GDELT: {len(items)} files to build, {len(have)} already uploaded", file=sys.stderr)
         return 0
     if args.cmd == "check":
         return check(args.folder)
