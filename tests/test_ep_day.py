@@ -82,6 +82,7 @@ def test_run_scans_picks_enabled_scans_per_slot():
         "mb_down",
         "parabolic_short",
         "parabolic_long",
+        "exhaustion_gap",
         "luk_flush",
         "ep9m_avwap",
         "luk_pullback",

@@ -158,6 +158,13 @@ AUDIT_COLUMNS = [
     "luk_level",
     "luk_avwap",
     "base_days",
+    # Exhaustion-gap short, forward test H4 (Emil, 1 Dec 2026): the plan's stop (the gap day's
+    # high), the 20-day SMA at the signal close, the volume multiple and the run-up
+    "eg_stop",
+    "eg_sma20",
+    "eg_vol_mult",
+    "eg_runup_pct",
+    "eg_runup_days",
     # The tags on each hit (Emil, 26 Oct 2026: they reached the push but were never saved, so
     # the dashboard and the live check's IBD split could not see them)
     "si_tag",
