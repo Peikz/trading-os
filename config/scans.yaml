@@ -134,6 +134,14 @@ scans:
      runup_long_pct: 100, runup_long_days: 60, runup_short_pct: 50, runup_short_days: 20,
      peak_window: 20, peak_over_sma_pct: 50, sma_days: 20,
      gap_min_pct: 5, vol_mult_min: 2, vol_avg_days: 50, cover_sessions: 10}
+  spinoff:                                  # Forward test H5 (Emil, 1 Dec 2026): log only, no push,
+                                            # not traded. Graded C (no scorecard), not in heat. A
+                                            # SpinCo (Form 10 on EDGAR) on its 20th regular
+                                            # session; plan stored: buy that close, two tracked
+                                            # exits at the close of session +126 and +252, no stop
+    {enabled: true, phase: 1, slot: eod, action: log,
+     price_min: 5, avg_dollar_volume_20d_min: 5_000_000, signal_session: 20,
+     hold_1: 126, hold_2: 252, form10_lookback_days: 400, requests_per_second: 8}
   # Breadth: one line in the EOD push. Up/down use the Momentum Burst thresholds above.
   # up_count_rule (proposed, pending Emil): stockbee_4pct = change >= 4 % on volume above
   # the prior day (Stockbee Market Monitor); mb_up = also close location >= 0.70 (MB up).

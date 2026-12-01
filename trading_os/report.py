@@ -81,6 +81,12 @@ COLUMNS: dict[str, list[tuple[str, str, str]]] = {
         ("Stop", "eg_stop", ".2f"),
         ("SMA20", "eg_sma20", ".2f"),
     ],
+    "spinoff": [
+        ("First session", "sp_first_session", "text"),
+        ("Form 10", "sp_form10_date", "text"),
+        ("$ vol 20d", "sp_dollar_volume_20d", "money"),
+        ("SPY", "sp_spy_close", ".2f"),
+    ],
     "parabolic_long": [
         ("Drop <=10d %", "hist_drop_max_pct", ".0f"),
         ("Down days", "hist_consec_down", "int"),

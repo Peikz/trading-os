@@ -173,6 +173,8 @@ def run(slot: str, label: str, args: argparse.Namespace) -> int:
         uni = _with_avwap(uni, args.data_dir, cfg, session)
     if slot == "eod" and cfg.scans["exhaustion_gap"].enabled:
         uni = _with_exhaustion_gap(uni, args.data_dir, cfg, session)
+    if slot == "eod" and cfg.scans["spinoff"].enabled:
+        uni = _with_spinoff(uni, args.data_dir, cfg, session)
 
     state = watchlists.current(watchlists.load_events(args.data_dir))
     for name in watchlists.LISTS:
@@ -682,6 +684,19 @@ def _with_exhaustion_gap(uni: pd.DataFrame, data_dir: Path, cfg, session) -> pd.
         return out
     except Exception as exc:  # noqa: BLE001 - one scan's inputs; the run goes on
         status(f"Exhaustion gap: FAILED ({type(exc).__name__}), scan empty")
+        return uni
+
+
+def _with_spinoff(uni: pd.DataFrame, data_dir: Path, cfg, session) -> pd.DataFrame:
+    """Spin-off forward-log flags (EOD, log only). A problem leaves the scan empty."""
+    from trading_os import spinoff
+
+    try:
+        out = spinoff.attach(uni, data_dir, cfg, session)
+        status(f"Spin-off: {int(out['spinoff'].sum())} flagged")
+        return out
+    except Exception as exc:  # noqa: BLE001 - one scan's inputs; the run goes on
+        status(f"Spin-off: FAILED ({type(exc).__name__}), scan empty")
         return uni
 
 

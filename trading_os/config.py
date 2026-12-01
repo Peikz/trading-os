@@ -383,6 +383,15 @@ SCAN_PARAM_KEYS: dict[str, set[str]] = {
         "vol_avg_days",
         "cover_sessions",
     },
+    "spinoff": {
+        "price_min",
+        "avg_dollar_volume_20d_min",
+        "signal_session",
+        "hold_1",
+        "hold_2",
+        "form10_lookback_days",
+        "requests_per_second",
+    },
     "parabolic_long": {
         "lookback_days_max",
         "drop_min_pct",

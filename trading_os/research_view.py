@@ -198,6 +198,7 @@ STRATEGY_RULES = [
     ("Parabolic long (Qullamaggie)", "scan:parabolic_long", None, "parabolic_long"),
     ("Parabolic short (Qullamaggie)", "scan:parabolic_short", None, "parabolic_short"),
     ("Exhaustion gap short (forward test H4, log only)", "scan:exhaustion_gap", None, None),
+    ("Spin-off on its 20th session (forward test H5, log only)", "scan:spinoff", None, None),
     ("Breakouts B1-B5 (BO-Watch, trigger)", "module:breakouts", "breakout", "breakout"),
     ("MA-surf (Qullamaggie)", "module:qm_setups", "qm_surf", "qm_surf"),
     ("VCP (Minervini)", "module:minervini", "minervini", "vcp"),

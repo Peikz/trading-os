@@ -165,6 +165,13 @@ AUDIT_COLUMNS = [
     "eg_vol_mult",
     "eg_runup_pct",
     "eg_runup_days",
+    # Spin-off forward log, test H5 (Emil, 1 Dec 2026): the filer CIK, the latest Form 10 date,
+    # the first regular session, the 20-day dollar volume and SPY's close at the signal day
+    "sp_cik",
+    "sp_form10_date",
+    "sp_first_session",
+    "sp_dollar_volume_20d",
+    "sp_spy_close",
     # The tags on each hit (Emil, 26 Oct 2026: they reached the push but were never saved, so
     # the dashboard and the live check's IBD split could not see them)
     "si_tag",

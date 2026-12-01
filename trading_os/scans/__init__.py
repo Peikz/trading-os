@@ -28,6 +28,7 @@ from trading_os.scans.history_scans import (
     minervini_tt,
     parabolic_long,
     parabolic_short,
+    spinoff,
     tight_bases,
     vcp,
 )
@@ -53,6 +54,7 @@ REGISTRY: dict[str, ScanFn] = {
     "parabolic_short": parabolic_short,
     "parabolic_long": parabolic_long,
     "exhaustion_gap": exhaustion_gap,
+    "spinoff": spinoff,
     "breakout_watch": breakout_watch,
     "breakout_trigger": breakout_trigger,
     "qm_gainers": qm_gainers,

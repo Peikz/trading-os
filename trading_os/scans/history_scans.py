@@ -52,6 +52,16 @@ def exhaustion_gap(df: pd.DataFrame, scan: ScanConfig) -> pd.DataFrame:
     return hits.assign(gap_pct=hits["eg_gap_pct"])
 
 
+def spinoff(df: pd.DataFrame, scan: ScanConfig) -> pd.DataFrame:
+    """Spin-off forward log (test H5, Emil, 1 Dec 2026): the rows `spinoff.attach` marked, a
+    SpinCo on its 20th regular session that passed the price and dollar-volume floors. Plan
+    stored, not traded: buy that close, tracked exits at the close of session +126 and +252.
+    Log only. Ranked by dollar volume."""
+    if "spinoff" not in df or "sp_cik" not in df:  # nothing flagged today
+        return df.iloc[0:0].assign(rank=pd.Series(dtype=int))
+    return ranked(df, _mask(df["spinoff"]), "sp_dollar_volume_20d")
+
+
 def tight_bases(df: pd.DataFrame, scan: ScanConfig) -> pd.DataFrame:
     """Near the 52-week high, volatile enough, above MA50, a tight and quiet last 10 days.
 
