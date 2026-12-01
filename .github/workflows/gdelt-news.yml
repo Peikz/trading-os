@@ -1,0 +1,115 @@
+# News counts and tone per company and day from GDELT 2.0 GKG (Emil, 1 Dec 2026). One job per
+# month (or per half month) streams the month's 15-minute files, keeps the documents that name
+# a listed company, and writes gdelt_YYYY-MM.parquet (per CIK and UTC date: documents, mean
+# tone, summed positive and negative tone, strongly negative and positive counts). Raw files are
+# deleted as soon as they are read. Each file goes to the private data repo as an asset of the
+# "gdelt-news" release; months already uploaded are skipped (tick "redo" to rebuild them). If a
+# month does not finish inside the job limit, run it again with "halves" ticked: every month
+# then runs as two jobs (days 1-15 and 16-end). The last job logs counts. Manual runs only.
+# This repo is public: counts only.
+
+name: GDELT news
+
+on:
+  workflow_dispatch:
+    inputs:
+      months:
+        description: "FIRST..LAST (YYYY-MM)"
+        default: "2016-01..2026-11"
+      redo:
+        description: "Rebuild files already in the release"
+        type: boolean
+        default: false
+      halves:
+        description: "Run each month as two halves (for a month that times out)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gdelt-news
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+      - name: Months still to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          MONTHS: ${{ inputs.months }}
+          REDO: ${{ inputs.redo }}
+          HALVES: ${{ inputs.halves }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          gh release view gdelt-news -R "$REPO" >/dev/null 2>&1 || gh release create gdelt-news -R "$REPO" --title "GDELT news per company" --notes "One file per month: news documents and tone per CIK and UTC date, from GDELT 2.0 GKG." >/dev/null
+          gh release view gdelt-news -R "$REPO" --json assets -q '.assets[].name' > existing.txt
+          flags=""
+          [ "$REDO" = "true" ] && flags="$flags --redo"
+          [ "$HALVES" = "true" ] && flags="$flags --halves"
+          uv run --frozen --no-dev python -m trading_os.gdelt plan --months "$MONTHS" --existing existing.txt $flags > matrix.json
+          echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
+          echo "count=$(python3 -c 'import json; print(len(json.load(open("matrix.json"))["include"]))')" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+
+      - name: Build
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          MONTH: ${{ matrix.month }}
+          DAYS: ${{ matrix.days }}
+        run: uv run --frozen --no-dev python -m trading_os.gdelt build --month "$MONTH" --days "$DAYS" --out out
+
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          gh release upload gdelt-news out/*.parquet -R "$REPO" --clobber
+          echo "uploaded: $(ls out | wc -l) file"
+
+  check:
+    needs: [plan, build]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+      - name: Check the released files
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          mkdir -p released
+          gh release download gdelt-news -R "$REPO" -D released -p 'gdelt_*.parquet' || echo "no files in the release"
+          uv run --frozen --no-dev python -m trading_os.gdelt check released
