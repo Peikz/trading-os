@@ -21,9 +21,11 @@ Strategies, the side they're measured on, and their stop (facts, not trade advic
 | minervini_tt (Fri) | long  | Friday close               | none: returns only                     |
 | vcp_breakout       | long  | the pivot (buy stop)       | last contraction low, at most 8 % away |
 | exhaustion_gap     | short | next session's open        | gap day's high (forward test H4)       |
+| spinoff            | long  | the signal day's close     | none: returns only (forward test H5)   |
 
 The exhaustion gap's own plan (cover at the 20-day SMA or the close of session 10, net of costs
-and borrow) is played out by `exhaustion_gap.walk` into `eg_plan_*` columns.
+and borrow) is played out by `exhaustion_gap.walk` into `eg_plan_*` columns. The spin-off log's two holds (close of session +126 and +252, net of
+costs, and the excess over SPY) are played out by `spinoff.walk` into `spin_exit_*` columns.
 
 EP-Day has its own, richer study (`ep_history`). Alert tier only (§4), except the market cap
 floor, which has no history: parabolic short's large-cap rule uses today's market cap where
@@ -41,6 +43,7 @@ import numpy as np
 import pandas as pd
 
 from trading_os import audit, enrich, ep_history, exhaustion_gap, exits, luk, minervini, sizing
+from trading_os import spinoff
 from trading_os import history_metrics as hm
 from trading_os.scans import REGISTRY
 
@@ -65,6 +68,7 @@ SIDES = {
     "minervini_tt": 1,
     "vcp_breakout": 1,
     "exhaustion_gap": -1,
+    "spinoff": 1,
 }
 TRIGGER_DAYS = {"breakout_watch": WATCH_TRIGGER_DAYS, "luk_inside_day": 1}  # buy stop at pivot
 DAILY = ("ep9m", "mb_up", "mb_down", "parabolic_short", "parabolic_long")
@@ -254,8 +258,17 @@ FEATURES = [
 ]
 
 
-def find(bars: pd.DataFrame, sessions: list, cfg, caps: Mapping[str, float]) -> pd.DataFrame:
-    """All alert-tier hits of every strategy with features, the market and outcomes."""
+def find(
+    bars: pd.DataFrame,
+    sessions: list,
+    cfg,
+    caps: Mapping[str, float],
+    spincos: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """All alert-tier hits of every strategy with features, the market and outcomes.
+
+    `spincos` (ticker, cik, form10_date) switches the spin-off log's replay on; it is not
+    alert-tier (its floors are its own), so its hits join the frame without the tier cut."""
     stocks = bars[bars["ticker"].map(audit.ordinary_ticker)]
     g, tickers = hm.grids(stocks, sessions)
     market = ep_history.market_context(g, tickers, cfg).to_dict("records")
@@ -279,6 +292,10 @@ def find(bars: pd.DataFrame, sessions: list, cfg, caps: Mapping[str, float]) -> 
         ):
             if len(setups):
                 hits.append(setups.merge(alert, on=["session_date", "ticker"], how="inner"))
+        if spincos is not None and len(spincos):
+            logged = spinoff.find(sub, part, sessions, cfg.scans["spinoff"].params, spincos)
+            if len(logged):
+                hits.append(logged.merge(frame, on=["session_date", "ticker"], how="inner"))
         weekly_rows.append(frame[frame["session_date"].isin(fridays)])
     weekly = pd.concat(weekly_rows, ignore_index=True)
     floors = cfg.universe["logged"]
@@ -354,6 +371,15 @@ def measure(found: pd.DataFrame, g, col, pos, market, cfg) -> pd.DataFrame:
                 plan = {f"eg_plan_{k}": v for k, v in (plan or {}).items()}
                 rows.append(_row(rec, day, entry, stop, market[t]) | result | plan)
                 continue
+            if strategy == "spinoff":  # bought at the signal close, two timed holds, no stop
+                result = outcomes(oc, hc, lc, cc, mas, t, cc[t], None, side, emas)
+                jspy = col.get(spinoff.SPY)
+                spy = g["close"][:, jspy] if jspy is not None else None
+                if spy is not None:
+                    rec["sp_spy_close"] = spy[t]
+                plan = spinoff.walk(cc, g["volume"][:, j], t, spy, cfg.scans[strategy].params, costs)
+                rows.append(_row(rec, day, cc[t], None, market[t]) | result | plan)
+                continue
             if strategy == "vcp_breakout":  # a buy stop at the pivot on the trigger day
                 entry = max(oc[t], rec["pivot"]) if oc[t] == oc[t] else rec["pivot"]
                 cap = entry * (1 - cfg.minervini["stop_max_pct"] / 100)
@@ -400,6 +426,7 @@ def _row(rec, day, entry, stop, market) -> dict[str, Any]:
             "eg_vol_mult",
             "eg_runup_pct",
             "eg_runup_days",
+            *spinoff.COLUMNS,
         )
         if k in rec
     }
@@ -510,7 +537,8 @@ def main(argv: list[str] | None = None) -> int:
     if snaps:
         snap = pd.read_parquet(max(snaps, key=lambda f: f.stat().st_mtime))
         caps = dict(zip(snap["ticker"], snap["market_cap"], strict=True))
-    df = find(history.load_bars(args.data_dir, sessions), sessions, cfg, caps)
+    spincos = spinoff.spincos_from(spinoff._load_cache(args.data_dir))  # no EDGAR calls here
+    df = find(history.load_bars(args.data_dir, sessions), sessions, cfg, caps, spincos)
     write(df, folder)
     counts = df["strategy"].value_counts().to_dict()
     status(f"Strategy history: {len(df)} hits over {len(sessions)} sessions {counts}, saved")
