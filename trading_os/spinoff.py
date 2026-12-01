@@ -62,7 +62,9 @@ INDEX_LINE = re.compile(
     r"^(?P<form>\S+)\s+(?P<name>.+?)\s+(?P<cik>\d{3,10})\s+(?P<date>\d{4}-\d{2}-\d{2})\s+"
     r"(?P<file>edgar/\S+)\s*$"
 )
-SPIN_SESSIONS = 70  # live look-back: signal session + the sessions that prove "first" (no earlier bar)
+SPIN_SESSIONS = (
+    70  # live look-back: signal session + the sessions that prove "first" (no earlier bar)
+)
 
 
 # --------------------------------------------------------------------------- the SpinCo list
@@ -161,7 +163,9 @@ def spincos_from(cache: Mapping[str, Any]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["ticker", "cik", "form10_date"])
 
 
-def load_spincos(data_dir: Path, today: dt.date, conf: Mapping[str, Any], client=None) -> pd.DataFrame:
+def load_spincos(
+    data_dir: Path, today: dt.date, conf: Mapping[str, Any], client=None
+) -> pd.DataFrame:
     """The SpinCo list, refreshed from EDGAR at most once a day; the cached one when the
     refresh is not possible (no contact in SEC_USER_AGENT, EDGAR down)."""
     cache = _load_cache(data_dir)

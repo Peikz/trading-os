@@ -56,6 +56,7 @@ jobs:
           DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}   # a tap opens Today (Emil, 27 Oct)
           GH_TOKEN: ${{ github.token }}
           MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}   # the spin-off list's EDGAR calls (log-only scan)
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           FORCE: ${{ inputs.force && '--force' || '' }}
           RUN_TRIGGER: ${{ inputs.timer && 'timer' || '' }}

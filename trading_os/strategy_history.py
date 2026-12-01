@@ -24,8 +24,10 @@ Strategies, the side they're measured on, and their stop (facts, not trade advic
 | spinoff            | long  | the signal day's close     | none: returns only (forward test H5)   |
 
 The exhaustion gap's own plan (cover at the 20-day SMA or the close of session 10, net of costs
-and borrow) is played out by `exhaustion_gap.walk` into `eg_plan_*` columns. The spin-off log's two holds (close of session +126 and +252, net of
-costs, and the excess over SPY) are played out by `spinoff.walk` into `spin_exit_*` columns.
+and borrow) is played out by `exhaustion_gap.walk` into `eg_plan_*` columns.
+
+The spin-off log's two holds (close of session +126 and +252, net of costs, and the excess
+over SPY) are played out by `spinoff.walk` into `spin_exit_*` columns.
 
 EP-Day has its own, richer study (`ep_history`). Alert tier only (§4), except the market cap
 floor, which has no history: parabolic short's large-cap rule uses today's market cap where
@@ -42,8 +44,17 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from trading_os import audit, enrich, ep_history, exhaustion_gap, exits, luk, minervini, sizing
-from trading_os import spinoff
+from trading_os import (
+    audit,
+    enrich,
+    ep_history,
+    exhaustion_gap,
+    exits,
+    luk,
+    minervini,
+    sizing,
+    spinoff,
+)
 from trading_os import history_metrics as hm
 from trading_os.scans import REGISTRY
 
@@ -377,7 +388,9 @@ def measure(found: pd.DataFrame, g, col, pos, market, cfg) -> pd.DataFrame:
                 spy = g["close"][:, jspy] if jspy is not None else None
                 if spy is not None:
                     rec["sp_spy_close"] = spy[t]
-                plan = spinoff.walk(cc, g["volume"][:, j], t, spy, cfg.scans[strategy].params, costs)
+                plan = spinoff.walk(
+                    cc, g["volume"][:, j], t, spy, cfg.scans[strategy].params, costs
+                )
                 rows.append(_row(rec, day, cc[t], None, market[t]) | result | plan)
                 continue
             if strategy == "vcp_breakout":  # a buy stop at the pivot on the trigger day

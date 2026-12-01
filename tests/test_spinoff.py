@@ -100,7 +100,8 @@ def test_bars_before_the_form_10_date_do_not_start_the_count():
 
 def test_a_stock_already_trading_at_the_grids_start_has_no_known_first_session():
     g, names = grid(first=0)
-    assert hits(g, names).empty  # filed before the grid and bars from row 0: skip, not guess
+    old = spincos(filed=dt.date(2025, 12, 1))
+    assert hits(g, names, cos=old).empty  # filed before the grid, bars from row 0: skip, not guess
 
 
 def test_a_non_stock_ticker_shape_is_left_out():
@@ -112,7 +113,10 @@ def test_adding_later_bars_never_changes_a_signal_day():
     g, names = grid()
     before = hits(g, names)
     rng = np.random.default_rng(1)
-    later = {k: np.concatenate([v, v[-1:] * rng.uniform(0.01, 5.0, (30, v.shape[1]))]) for k, v in g.items()}
+    later = {
+        k: np.concatenate([v, v[-1:] * rng.uniform(0.01, 5.0, (30, v.shape[1]))])
+        for k, v in g.items()
+    }
     after = hits(later, names)
     kept = after[after["session_date"] <= before.iloc[0]["session_date"]]
     pd.testing.assert_frame_equal(before.reset_index(drop=True), kept.reset_index(drop=True))
@@ -160,7 +164,7 @@ def edgar():
     ]
     header = "Form Type   Company Name   CIK   Date Filed   File Name\n" + "-" * 80 + "\n"
     docs = {
-        "edgar/data/1002/b1.txt": "The board approved the spin-off of the business from its parent.",
+        "edgar/data/1002/b1.txt": "The board approved the spin-off of the business.",
         "edgar/data/1003/c1.txt": "A registration of common stock for employee plans.",
     }
     subs = {
@@ -190,7 +194,9 @@ def test_the_list_takes_form_10b_and_spin_worded_10g_and_drops_spacs_funds_and_o
 
 def test_the_spin_wording_test():
     assert spinoff.has_spin_text("this Spinoff will")
-    assert spinoff.has_spin_text("the distribution of all of the shares of our common stock by our parent")
+    assert spinoff.has_spin_text(
+        "the distribution of all of the shares of our common stock by our parent"
+    )
     assert not spinoff.has_spin_text("shares for employee plans")
 
 
@@ -202,7 +208,10 @@ def test_the_list_refreshes_at_most_once_a_day_and_keeps_the_cache(tmp_path):
     again = spinoff.load_spincos(tmp_path, TODAY, CONF, client=client)
     assert len(client.calls) == calls  # same day: no EDGAR call
     pd.testing.assert_frame_equal(first.reset_index(drop=True), again.reset_index(drop=True))
-    assert json.loads((tmp_path / spinoff.CACHE_FILE).read_text())["fetched_on"] == TODAY.isoformat()
+    assert (
+        json.loads((tmp_path / spinoff.CACHE_FILE).read_text())["fetched_on"] == TODAY.isoformat()
+    )
+
     # a failed refresh the next day falls back to the cached list
     class Down:
         def text(self, url):
@@ -386,8 +395,15 @@ def test_the_strategy_history_replay_finds_the_hit_and_plays_both_holds():
         ok = ~np.isnan(px)
         frames.append(
             pd.DataFrame(
-                {"session_date": np.array(days)[ok], "ticker": name, "open": px[ok],
-                 "high": px[ok] * 1.01, "low": px[ok] * 0.99, "close": px[ok], "volume": 1e6}
+                {
+                    "session_date": np.array(days)[ok],
+                    "ticker": name,
+                    "open": px[ok],
+                    "high": px[ok] * 1.01,
+                    "low": px[ok] * 0.99,
+                    "close": px[ok],
+                    "volume": 1e6,
+                }
             )  # fmt: skip
         )
     bars = pd.concat(frames, ignore_index=True)
