@@ -20,6 +20,10 @@ Strategies, the side they're measured on, and their stop (facts, not trade advic
 | luk_inside_day     | long  | inside day's high, next session | inside day's low                  |
 | minervini_tt (Fri) | long  | Friday close               | none: returns only                     |
 | vcp_breakout       | long  | the pivot (buy stop)       | last contraction low, at most 8 % away |
+| exhaustion_gap     | short | next session's open        | gap day's high (forward test H4)       |
+
+The exhaustion gap's own plan (cover at the 20-day SMA or the close of session 10, net of costs
+and borrow) is played out by `exhaustion_gap.walk` into `eg_plan_*` columns.
 
 EP-Day has its own, richer study (`ep_history`). Alert tier only (§4), except the market cap
 floor, which has no history: parabolic short's large-cap rule uses today's market cap where
@@ -36,7 +40,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from trading_os import audit, enrich, ep_history, exits, luk, minervini, sizing
+from trading_os import audit, enrich, ep_history, exhaustion_gap, exits, luk, minervini, sizing
 from trading_os import history_metrics as hm
 from trading_os.scans import REGISTRY
 
@@ -60,6 +64,7 @@ SIDES = {
     "luk_inside_day": 1,
     "minervini_tt": 1,
     "vcp_breakout": 1,
+    "exhaustion_gap": -1,
 }
 TRIGGER_DAYS = {"breakout_watch": WATCH_TRIGGER_DAYS, "luk_inside_day": 1}  # buy stop at pivot
 DAILY = ("ep9m", "mb_up", "mb_down", "parabolic_short", "parabolic_long")
@@ -172,6 +177,8 @@ def _stop(row: Mapping[str, Any], strategy: str, rules) -> float | None:
         return row["low"]
     if strategy == "vcp_breakout":
         return row.get("order_stop")
+    if strategy == "exhaustion_gap":
+        return row.get("eg_stop")
     return None
 
 
@@ -268,6 +275,7 @@ def find(bars: pd.DataFrame, sessions: list, cfg, caps: Mapping[str, float]) -> 
         for setups in (
             luk.find(sub, part, sessions, cfg.luk),
             minervini.find(sub, part, sessions, cfg.minervini, rs[:, start : start + CHUNK]),
+            exhaustion_gap.find(sub, part, sessions, cfg.scans["exhaustion_gap"].params),
         ):
             if len(setups):
                 hits.append(setups.merge(alert, on=["session_date", "ticker"], how="inner"))
@@ -298,6 +306,7 @@ def find(bars: pd.DataFrame, sessions: list, cfg, caps: Mapping[str, float]) -> 
 def measure(found: pd.DataFrame, g, col, pos, market, cfg) -> pd.DataFrame:
     """Entry, stop and outcomes for each hit (one ticker's arrays at a time)."""
     o, h, lo, c = (g[f] for f in ("open", "high", "low", "close"))
+    costs = cfg.grading["costs"]
     rows: list[dict[str, Any]] = []
     for ticker, group in found.groupby("ticker"):
         j = col.get(ticker)
@@ -331,6 +340,20 @@ def measure(found: pd.DataFrame, g, col, pos, market, cfg) -> pd.DataFrame:
                 entry = (
                     max(oc[entry_t], rec["pivot"]) if oc[entry_t] == oc[entry_t] else rec["pivot"]
                 )
+            if strategy == "exhaustion_gap":  # short at the next open, its own cover rules
+                entry_t = t + 1
+                if entry_t >= len(cc) or np.isnan(oc[entry_t]):
+                    rows.append(_row(rec, day, None, None, market[t]))
+                    continue
+                entry = oc[entry_t]
+                stop = _stop({**rec, **day}, strategy, cfg.sizing)
+                result = outcomes(oc, hc, lc, cc, mas, entry_t, entry, stop, side, emas)
+                plan = exhaustion_gap.walk(
+                    oc, hc, lc, cc, g["volume"][:, j], t, cfg.scans[strategy].params, costs
+                )
+                plan = {f"eg_plan_{k}": v for k, v in (plan or {}).items()}
+                rows.append(_row(rec, day, entry, stop, market[t]) | result | plan)
+                continue
             if strategy == "vcp_breakout":  # a buy stop at the pivot on the trigger day
                 entry = max(oc[t], rec["pivot"]) if oc[t] == oc[t] else rec["pivot"]
                 cap = entry * (1 - cfg.minervini["stop_max_pct"] / 100)
@@ -373,6 +396,10 @@ def _row(rec, day, entry, stop, market) -> dict[str, Any]:
             "depths",
             "last_depth_pct",
             "dryup_ratio",
+            "eg_sma20",
+            "eg_vol_mult",
+            "eg_runup_pct",
+            "eg_runup_days",
         )
         if k in rec
     }

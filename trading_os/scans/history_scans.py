@@ -39,6 +39,19 @@ def parabolic_long(df: pd.DataFrame, scan: ScanConfig) -> pd.DataFrame:
     return ranked(df, hit, "hist_drop_max_pct")
 
 
+def exhaustion_gap(df: pd.DataFrame, scan: ScanConfig) -> pd.DataFrame:
+    """Exhaustion-gap short (forward test H4, Emil, 1 Dec 2026): the rows
+    `exhaustion_gap.attach` marked. A stock up 100 % within 60 sessions (or 50 % within 20) to
+    a peak close of the last 20 sessions, that close 50 % over its 20-day SMA, gaps up over the
+    prior high and 5 % over the prior close on twice its 50-day volume and closes under its
+    open. Plan stored, not traded: short at the next open, stop at the day's high, cover at
+    the 20-day SMA or the close of session 10. Log only. Ranked by dollar volume."""
+    if "exhaustion_gap" not in df or "eg_gap_pct" not in df:  # nothing flagged today
+        return df.iloc[0:0].assign(rank=pd.Series(dtype=int))
+    hits = ranked(df, _mask(df["exhaustion_gap"]), "dollar_volume")
+    return hits.assign(gap_pct=hits["eg_gap_pct"])
+
+
 def tight_bases(df: pd.DataFrame, scan: ScanConfig) -> pd.DataFrame:
     """Near the 52-week high, volatile enough, above MA50, a tight and quiet last 10 days.
 

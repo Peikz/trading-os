@@ -73,6 +73,14 @@ COLUMNS: dict[str, list[tuple[str, str, str]]] = {
         ("Up days", "hist_consec_up", "int"),
         ("MA10 dist (ADR)", "hist_dist_ma10_adr", ".1f"),
     ],
+    "exhaustion_gap": [
+        ("Gap %", "gap_pct", "+.1f"),
+        ("Vol x", "eg_vol_mult", ".1f"),
+        ("Run-up %", "eg_runup_pct", "+.0f"),
+        ("Run-up d", "eg_runup_days", "int"),
+        ("Stop", "eg_stop", ".2f"),
+        ("SMA20", "eg_sma20", ".2f"),
+    ],
     "parabolic_long": [
         ("Drop <=10d %", "hist_drop_max_pct", ".0f"),
         ("Down days", "hist_consec_down", "int"),

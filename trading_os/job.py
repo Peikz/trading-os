@@ -171,6 +171,8 @@ def run(slot: str, label: str, args: argparse.Namespace) -> int:
         uni = _with_surf(uni, args.data_dir, cfg, session)
     if slot == "eod" and cfg.scans["ep9m_avwap"].enabled:
         uni = _with_avwap(uni, args.data_dir, cfg, session)
+    if slot == "eod" and cfg.scans["exhaustion_gap"].enabled:
+        uni = _with_exhaustion_gap(uni, args.data_dir, cfg, session)
 
     state = watchlists.current(watchlists.load_events(args.data_dir))
     for name in watchlists.LISTS:
@@ -667,6 +669,19 @@ def _with_avwap(uni: pd.DataFrame, data_dir: Path, cfg, session) -> pd.DataFrame
         return out
     except Exception as exc:  # noqa: BLE001 - one scan's inputs; the run goes on
         status(f"EP9M AVWAP: FAILED ({type(exc).__name__}), scan empty")
+        return uni
+
+
+def _with_exhaustion_gap(uni: pd.DataFrame, data_dir: Path, cfg, session) -> pd.DataFrame:
+    """Exhaustion-gap short flags (EOD, log only). A problem leaves the scan empty."""
+    from trading_os import exhaustion_gap
+
+    try:
+        out = exhaustion_gap.attach(uni, data_dir, cfg, session)
+        status(f"Exhaustion gap: {int(out['exhaustion_gap'].sum())} flagged")
+        return out
+    except Exception as exc:  # noqa: BLE001 - one scan's inputs; the run goes on
+        status(f"Exhaustion gap: FAILED ({type(exc).__name__}), scan empty")
         return uni
 
 
