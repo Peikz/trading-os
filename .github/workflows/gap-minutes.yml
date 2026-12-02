@@ -1,0 +1,141 @@
+# Minute bars for gap days (Emil, 2 Dec 2026), for the gap-and-go and EP entry-timing studies.
+# One job per month finds every US common stock (listed or delisted) that opened at least 20 %
+# above the prior close, adds an optional private list of extra (stock, day) pairs, and fetches
+# Alpaca SIP 1-minute bars for the day, the prior session's afternoon and the next session. One
+# gapmin_YYYY-MM.parquet per month goes to the private data repo as an asset of the
+# "gap-minutes" release; months already uploaded are skipped (tick "redo" to rebuild them).
+# "extra_asset" is the name of an asset in that same release (a parquet or CSV with columns
+# symbol and day). "estimate_only" finds the pairs and logs the expected requests and runtime
+# without fetching minutes or uploading. The plan job also logs, as counts, whether Alpaca
+# returns bars for delisted stocks. Jobs run one at a time (the free plan allows about 180
+# requests a minute). Manual runs only. This repo is public: counts only.
+
+name: Gap minutes
+
+on:
+  workflow_dispatch:
+    inputs:
+      months:
+        description: "FIRST..LAST (YYYY-MM)"
+        default: "2016-01..2026-11"
+      extra_asset:
+        description: "Optional asset name in the gap-minutes release with extra (symbol, day) pairs"
+        default: ""
+      estimate_only:
+        description: "Only count pairs, requests and runtime"
+        type: boolean
+        default: false
+      redo:
+        description: "Rebuild files already in the release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gap-minutes
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+      - name: Months still to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          MONTHS: ${{ inputs.months }}
+          REDO: ${{ inputs.redo }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          gh release view gap-minutes -R "$REPO" >/dev/null 2>&1 || gh release create gap-minutes -R "$REPO" --title "Gap-day minute bars" --notes "One file per month: 1-minute bars (SIP) for gap days, the prior afternoon and the next session." >/dev/null
+          gh release view gap-minutes -R "$REPO" --json assets -q '.assets[].name' > existing.txt
+          flags=""
+          [ "$REDO" = "true" ] && flags="--redo"
+          uv run --frozen --no-dev python -m trading_os.gapminutes plan --months "$MONTHS" --existing existing.txt $flags > matrix.json
+          echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
+          echo "count=$(python3 -c 'import json; print(len(json.load(open("matrix.json"))["include"]))')" >> "$GITHUB_OUTPUT"
+      - name: Delisted stocks, do bars exist
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+        run: uv run --frozen --no-dev python -m trading_os.gapminutes probe
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+
+      - name: Extra pairs
+        if: inputs.extra_asset != ''
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          EXTRA_ASSET: ${{ inputs.extra_asset }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          mkdir -p extra
+          gh release download gap-minutes -R "$REPO" -D extra -p "$EXTRA_ASSET"
+          echo "extra list files: $(ls extra | wc -l)"
+
+      - name: Build
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          MONTH: ${{ matrix.month }}
+          ESTIMATE_ONLY: ${{ inputs.estimate_only }}
+          EXTRA_ASSET: ${{ inputs.extra_asset }}
+        run: |
+          flags=""
+          [ "$ESTIMATE_ONLY" = "true" ] && flags="$flags --estimate-only"
+          [ -n "$EXTRA_ASSET" ] && flags="$flags --extra extra/$EXTRA_ASSET"
+          uv run --frozen --no-dev python -m trading_os.gapminutes build --month "$MONTH" --out out $flags
+
+      - name: Upload
+        if: inputs.estimate_only != true
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          gh release upload gap-minutes out/*.parquet -R "$REPO" --clobber
+          echo "uploaded: $(ls out | wc -l) file"
+
+  check:
+    needs: [plan, build]
+    if: always() && needs.plan.result == 'success' && inputs.estimate_only != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+      - name: Check the released files
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          mkdir -p released
+          gh release download gap-minutes -R "$REPO" -D released -p 'gapmin_*.parquet' || echo "no files in the release"
+          uv run --frozen --no-dev python -m trading_os.gapminutes check released
