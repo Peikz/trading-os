@@ -1,0 +1,183 @@
+# Mention counts per ticker and day for one subreddit (Emil, 2 Dec 2026), from the Reddit monthly
+# dumps on Academic Torrents. One job per (month, comments or submissions): aria2c downloads that
+# single file out of the monthly torrent (only that file is selected), zstd streams it, only the
+# subreddit's lines are read, counts per (ticker, UTC day) are written and the raw file is
+# deleted. Part files (wsb_part_YYYY-MM_KIND.parquet) and one wsb_counts_YYYY.parquet per year go
+# to the private data repo as assets of the "wsb-mentions" release; parts already uploaded are
+# skipped (tick "redo" to rebuild them and the year files). A year file is written only when
+# every part of that year inside the range exists. The symbol list (broker assets, listed and
+# delisted, plus the private universe snapshots) is built in the plan job and kept in the same
+# private release. Files larger than "max_gb" are left out (the runner disk is the limit). A run builds at most 250 files (the matrix limit); run again for the rest.
+# "estimate_only" logs file sizes and expected runtime from the torrent files and stops; it
+# downloads no dump. Manual runs only. This repo is public: counts only, no text, no user names.
+
+name: WSB mentions
+
+on:
+  workflow_dispatch:
+    inputs:
+      months:
+        description: "FIRST..LAST (YYYY-MM)"
+        default: "2012-01..2026-10"
+      estimate_only:
+        description: "Only log file sizes and the expected runtime"
+        type: boolean
+        default: true
+      redo:
+        description: "Rebuild parts and year files already in the release"
+        type: boolean
+        default: false
+      max_gb:
+        description: "Leave out dump files larger than this many GB (runner disk)"
+        default: "55"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wsb-mentions
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out data repo
+        if: inputs.estimate_only != true
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/trading-os-data
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: data-repo
+          sparse-checkout: |
+            data/universe
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+
+      - name: Release and symbol list
+        if: inputs.estimate_only != true
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          gh release view wsb-mentions -R "$REPO" >/dev/null 2>&1 || gh release create wsb-mentions -R "$REPO" --title "Subreddit mention counts" --notes "Per ticker and UTC day: comments, submissions, distinct authors and score sums. Parts per month and kind, one file per year." >/dev/null
+          uv run --frozen --no-dev python -m trading_os.wsb symbols --universe-dir data-repo/data/universe --out wsb_symbols.txt
+          gh release upload wsb-mentions wsb_symbols.txt -R "$REPO" --clobber
+
+      - name: Parts still to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          MONTHS: ${{ inputs.months }}
+          REDO: ${{ inputs.redo }}
+          ESTIMATE_ONLY: ${{ inputs.estimate_only }}
+          MAX_GB: ${{ inputs.max_gb }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          : > existing.txt
+          if [ "$ESTIMATE_ONLY" != "true" ]; then
+            gh release view wsb-mentions -R "$REPO" --json assets -q '.assets[].name' > existing.txt
+          fi
+          flags="--max-gb $MAX_GB"
+          [ "$REDO" = "true" ] && flags="$flags --redo"
+          [ "$ESTIMATE_ONLY" = "true" ] && flags="$flags --estimate-only"
+          uv run --frozen --no-dev python -m trading_os.wsb plan --months "$MONTHS" --existing existing.txt $flags > matrix.json
+          echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
+          echo "count=$(python3 -c 'import json; print(len(json.load(open("matrix.json"))["include"]))')" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h / /mnt | tail -2
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q aria2 zstd
+
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+
+      - name: Symbol list
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          gh release download wsb-mentions -R "$REPO" -p wsb_symbols.txt
+          echo "symbols: $(wc -l < wsb_symbols.txt)"
+
+      - name: Download one file and count it
+        env:
+          MONTH: ${{ matrix.month }}
+          KIND: ${{ matrix.kind }}
+          INFOHASH: ${{ matrix.infohash }}
+        run: |
+          uv run --frozen --no-dev python -m trading_os.wsb build --month "$MONTH" --kind "$KIND" --infohash "$INFOHASH" --symbols wsb_symbols.txt --out out --work "$RUNNER_TEMP/dump"
+
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          gh release upload wsb-mentions out/*.parquet -R "$REPO" --clobber
+          echo "uploaded: $(ls out | wc -l) file"
+
+  merge:
+    needs: [plan, build]
+    if: always() && needs.plan.result == 'success' && inputs.estimate_only != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+      - name: Year files
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          MONTHS: ${{ inputs.months }}
+          REDO: ${{ inputs.redo }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          mkdir -p parts
+          gh release view wsb-mentions -R "$REPO" --json assets -q '.assets[].name' > existing.txt
+          gh release download wsb-mentions -R "$REPO" -D parts -p 'wsb_part_*.parquet' || echo "no parts in the release"
+          flags=""
+          [ "$REDO" = "true" ] && flags="--redo"
+          uv run --frozen --no-dev python -m trading_os.wsb merge parts --months "$MONTHS" --existing existing.txt --out years $flags
+          if ls years/*.parquet >/dev/null 2>&1; then
+            gh release upload wsb-mentions years/*.parquet -R "$REPO" --clobber
+            echo "uploaded: $(ls years | wc -l) year files"
+          fi
+      - name: Check the released files
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          mkdir -p released
+          gh release download wsb-mentions -R "$REPO" -D released -p 'wsb_counts_*.parquet' || echo "no year files in the release"
+          uv run --frozen --no-dev python -m trading_os.wsb check released
