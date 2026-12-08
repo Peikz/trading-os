@@ -216,3 +216,23 @@ def test_build_days_one_request_per_batch():
     assert requests_ == 2 and len(client.calls) == 2
     assert len(frame) == 60
     assert list(frame.columns) == om.DAY_COLUMNS
+
+
+def test_split_after_window_restates_atr_and_volume_on_prior_basis():
+    # A 2:1 split after 13 sessions: those carry factor 0.5 (adjusted range 4, volume 2M from a
+    # raw 1M), the session before the day carries 1.0 (range 2, true range 3 against the
+    # adjusted prior close 7). On the prior session's basis the figures stay as adjusted.
+    early = {"factor": 0.5, "high": 18.0, "low": 10.0, "close": 14.0, "vol": 1_000_000.0}
+    prior = {"factor": 1.0, "high": 6.0, "low": 4.0, "close": 5.5}
+    out = rank(table({"AAA": [*[early] * 13, prior, {"v5": 3000.0}]}), 15)
+    assert out["prior_close"].tolist() == [5.5]  # raw close, not adjusted
+    assert out["avgvol14"].tolist() == [2_000_000.0]
+    assert abs(out["atr14"].iloc[0] - (13 * 4.0 + 3.0) / 14) < 1e-9
+
+
+def test_short_history_days_counted():
+    days = sessions(16)
+    frame = table({"AAA": [{}] * 16})
+    assert om.short_history_days(frame, days[0], days[15]) == 14
+    assert om.short_history_days(frame, days[14], days[15]) == 0
+    assert om.short_history_days(frame.iloc[0:0], days[0], days[15]) == 0
