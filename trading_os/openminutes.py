@@ -14,8 +14,9 @@ first five minutes against the mean of the same figure over the 14 prior session
 exist), a universe filter known before the open (prior close above 5, 14-session mean daily
 volume at least 1M shares, 14-session ATR at least 0.50, from the daily bars), the top 50 per
 day by relative volume above 1, and for those the full-day 1-minute bars 09:30-15:59 ET. Output
-`orbrank_YYYY-MM.parquet` and `orbday_YYYY-MM.parquet`. Prices in the ATR are split-adjusted
-with `adj_factor`, volumes are divided by it; the prior-close test uses the raw close.
+`orbrank_YYYY-MM.parquet` and `orbday_YYYY-MM.parquet`. The ATR and mean volume are
+computed on split-adjusted bars (`adj_factor`) and restated on the price basis of the session
+before the day; the prior-close test uses that session's raw close.
 
 Alpaca free plan: at most 180 requests a minute.
 """
@@ -270,18 +271,21 @@ def rank_open5(
 ) -> pd.DataFrame:
     """Rank the stocks of each day in [first, last] by first-five-minute volume relative to its
     mean over the `lookback` sessions before. Only prior sessions feed the filter and the
-    baseline; a stock missing any of those sessions is left out. `frame` holds open5 rows of the
+    baseline (volume and ATR are split-adjusted, then restated on the prior session's basis);
+    a stock missing any of those sessions is left out. `frame` holds open5 rows of the
     sessions before the month too. Ties on relative volume are broken by symbol."""
     f = frame.drop_duplicates(["symbol", "day"]).copy()
     factor = f["adj_factor"].where(f["adj_factor"] > 0).fillna(1.0)
     f["v5"] = first5_volume(f) / factor
     f["dv"] = f["day_v"] / factor
+    f["fac"] = factor
     f["ah"], f["al"], f["ac"] = f["day_h"] * factor, f["day_l"] * factor, f["day_c"] * factor
 
     def pivot(col: str) -> pd.DataFrame:
         return f.pivot(index="day", columns="symbol", values=col).sort_index()
 
     v5, dv, ah, al, ac, rc = (pivot(c) for c in ("v5", "dv", "ah", "al", "ac", "day_c"))
+    fac = pivot("fac")
 
     def prior_mean(m: pd.DataFrame) -> pd.DataFrame:
         return m.shift(1).rolling(lookback, min_periods=lookback).mean()
@@ -292,7 +296,10 @@ def rank_open5(
     tr = (ah - al).where(gap.isna(), np.maximum(ah - al, gap))
     base = prior_mean(v5)
     rvol = v5 / base.where(base > 0)
-    avgvol, atr, prior_close = prior_mean(dv), prior_mean(tr), rc.shift(1)
+    # The adjusted figures are put back on the price basis of the session just before the day
+    # (undoing splits that happen after it), so the thresholds see what was quoted then.
+    basis = fac.shift(1)
+    avgvol, atr, prior_close = prior_mean(dv) * basis, prior_mean(tr) / basis, rc.shift(1)
 
     days = rvol.index
     rows = np.flatnonzero([first <= d <= last for d in days])
@@ -319,6 +326,14 @@ def rank_open5(
     out = out.sort_values(["day", "rvol", "symbol"], ascending=[True, False, True])
     out["rank"] = out.groupby("day").cumcount() + 1
     return out[out["rank"] <= top][RANK_COLUMNS].reset_index(drop=True)
+
+
+def short_history_days(frame: pd.DataFrame, first: dt.date, last: dt.date) -> int:
+    """Sessions in [first, last] with fewer than `LOOKBACK` sessions before them in `frame`."""
+    if frame.empty:
+        return 0
+    days = sorted(frame["day"].unique())
+    return sum(1 for k, d in enumerate(days) if first <= d <= last and k < LOOKBACK)
 
 
 def estimate_days(ranks: pd.DataFrame, per_minute: float = PER_MINUTE) -> dict[str, float]:
@@ -467,7 +482,8 @@ def _main(argv: list[str] | None = None) -> int:
     est = estimate_days(ranks)
     status(
         f"Open minutes days {args.month}: {frame['day'].nunique() if len(frame) else 0} sessions "
-        f"read, {len(ranks)} ranked rows, about {est['requests']:.0f} requests, "
+        f"read, {short_history_days(frame, first, last)} days without 14 prior sessions "
+        f"(skipped), {len(ranks)} ranked rows, about {est['requests']:.0f} requests, "
         f"{est['minutes']:.0f} minutes"
     )
     if args.estimate_only:
