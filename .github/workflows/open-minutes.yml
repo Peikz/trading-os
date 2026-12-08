@@ -1,0 +1,193 @@
+# Opening-range data for a 5-minute opening-range study (Emil, 2 Dec 2026). Two stages, picked
+# with "stage"; each makes one file per month and uploads it to the private data repo as an
+# asset of the "open-minutes" release. Months already uploaded are skipped (tick "redo").
+#   open5: for every session and every US common stock (listed or delisted) the first five
+#          1-minute bars 09:30-09:34 ET (SIP, raw) plus the daily bar -> open5_YYYY-MM.parquet.
+#          "extra_asset" names an optional asset in the release (one symbol per line) with
+#          extra, for example delisted, symbols.
+#   days:  needs the month's open5 file and the previous month's in the release. Ranks stocks by
+#          first-five-minute volume against the 14 prior sessions after a filter known before
+#          the open, then fetches full-day 1-minute bars for the top 50 per day ->
+#          orbrank_YYYY-MM.parquet and orbday_YYYY-MM.parquet.
+# "estimate_only" logs the expected requests and runtime without fetching minute bars or
+# uploading. Jobs run one at a time (the free plan allows about 180 requests a minute). Manual
+# runs only. This repo is public: counts only.
+
+name: Open minutes
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "open5 or days"
+        type: choice
+        options: [open5, days]
+        default: open5
+      months:
+        description: "FIRST..LAST (YYYY-MM)"
+        default: "2016-01..2026-11"
+      extra_asset:
+        description: "Optional asset name in the open-minutes release with extra symbols (open5)"
+        default: ""
+      estimate_only:
+        description: "Only count requests and runtime"
+        type: boolean
+        default: false
+      redo:
+        description: "Rebuild files already in the release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: open-minutes
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+      - name: Months still to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          STAGE: ${{ inputs.stage }}
+          MONTHS: ${{ inputs.months }}
+          REDO: ${{ inputs.redo }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          gh release view open-minutes -R "$REPO" >/dev/null 2>&1 || gh release create open-minutes -R "$REPO" --title "Opening-range minute data" --notes "One file per month and stage: first five minutes of every session, and ranked full-day minute bars." >/dev/null
+          gh release view open-minutes -R "$REPO" --json assets -q '.assets[].name' > existing.txt
+          flags=""
+          [ "$REDO" = "true" ] && flags="--redo"
+          uv run --frozen --no-dev python -m trading_os.openminutes plan --stage "$STAGE" --months "$MONTHS" --existing existing.txt $flags > matrix.json
+          echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
+          echo "count=$(python3 -c 'import json; print(len(json.load(open("matrix.json"))["include"]))')" >> "$GITHUB_OUTPUT"
+
+  open5:
+    needs: plan
+    if: inputs.stage == 'open5' && needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+
+      - name: Extra symbols
+        if: inputs.extra_asset != ''
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          EXTRA_ASSET: ${{ inputs.extra_asset }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          mkdir -p extra
+          gh release download open-minutes -R "$REPO" -D extra -p "$EXTRA_ASSET"
+          echo "extra list files: $(ls extra | wc -l)"
+
+      - name: Build
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          MONTH: ${{ matrix.month }}
+          ESTIMATE_ONLY: ${{ inputs.estimate_only }}
+          EXTRA_ASSET: ${{ inputs.extra_asset }}
+        run: |
+          flags=""
+          [ "$ESTIMATE_ONLY" = "true" ] && flags="$flags --estimate-only"
+          [ -n "$EXTRA_ASSET" ] && flags="$flags --extra extra/$EXTRA_ASSET"
+          uv run --frozen --no-dev python -m trading_os.openminutes open5 --month "$MONTH" --out out $flags
+
+      - name: Upload
+        if: inputs.estimate_only != true
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          gh release upload open-minutes out/*.parquet -R "$REPO" --clobber
+          echo "uploaded: $(ls out | wc -l) file"
+
+  days:
+    needs: plan
+    if: inputs.stage == 'days' && needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+
+      - name: First-five-minute files of the month and the month before
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          MONTH: ${{ matrix.month }}
+          PREV: ${{ matrix.prev }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          mkdir -p inputs
+          gh release download open-minutes -R "$REPO" -D inputs -p "open5_${MONTH}.parquet"
+          gh release download open-minutes -R "$REPO" -D inputs -p "open5_${PREV}.parquet" || echo "no file for the month before"
+          echo "input files: $(ls inputs | wc -l)"
+
+      - name: Rank and fetch
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          MONTH: ${{ matrix.month }}
+          ESTIMATE_ONLY: ${{ inputs.estimate_only }}
+        run: |
+          flags=""
+          [ "$ESTIMATE_ONLY" = "true" ] && flags="--estimate-only"
+          uv run --frozen --no-dev python -m trading_os.openminutes days --month "$MONTH" --inputs inputs --out out $flags
+
+      - name: Upload
+        if: inputs.estimate_only != true
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          gh release upload open-minutes out/*.parquet -R "$REPO" --clobber
+          echo "uploaded: $(ls out | wc -l) files"
+
+  check:
+    needs: [plan, open5, days]
+    if: always() && needs.plan.result == 'success' && inputs.estimate_only != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+      - name: Check the released files
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          mkdir -p released
+          gh release download open-minutes -R "$REPO" -D released -p 'orb*.parquet' -p 'open5_*.parquet' || echo "no files in the release"
+          uv run --frozen --no-dev python -m trading_os.openminutes check released
