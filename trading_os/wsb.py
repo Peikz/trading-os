@@ -1,0 +1,662 @@
+"""WallStreetBets mention counts per ticker and UTC day from the Reddit monthly dumps.
+
+Source: the Pushshift / Arctic Shift monthly dumps on Academic Torrents (one zstd ndjson file
+per month for comments, one for submissions). There is no per-subreddit torrent any more, so a
+job downloads ONE monthly file (aria2c, a single file of the torrent), streams it through
+`zstd -dc --long=31`, keeps only the lines of the one subreddit, and deletes the file. No text
+and no user name is kept: only counts per (ticker, day).
+
+A mention is a $TICKER (any case) or a bare ALL-CAPS word of 2-5 letters that is on the symbol
+list and not on the stoplist. A record counts once per ticker, however often it repeats it. A
+text that is mostly capitals (shouting) only counts its $-prefixed tickers. Output columns:
+ticker, date, comments, submissions, comment_authors, submission_authors, comment_score,
+submission_score. Distinct authors are kept per kind because one author set cannot be added
+across files without keeping user names.
+
+This repo is public: logs print counts only, and nothing runs through a model.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import shutil
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+import pandas as pd
+import requests
+
+from trading_os.logsafe import status
+from trading_os.store import PARQUET_OPTIONS
+
+SUBREDDIT = "wallstreetbets"
+USER_AGENT = "trading-os-research"
+DATABASE_URL = "https://academictorrents.com/database.xml"
+TORRENT_URL = "https://academictorrents.com/download/{}.torrent"
+ALL_TITLE = re.compile(r"^Reddit comments/submissions (\d{4}-\d{2}) to (\d{4}-\d{2})$")
+MONTH_TITLE = re.compile(r"^Reddit comments/submissions (\d{4}-\d{2})$")
+KINDS = ("comments", "submissions")
+PREFIX = {"comments": "RC", "submissions": "RS"}
+CHUNK = 1 << 24
+SYMBOL_SHAPE = re.compile(r"^[A-Z]{1,5}$")
+SHOUT_RATIO = 0.7  # share of capitals among the letters above which bare words are ignored
+SHOUT_MIN_LETTERS = 20
+DAY_SECONDS = 86_400
+REMOVED = {"[deleted]", "[removed]", ""}
+SKIP_AUTHORS = {"[deleted]", "AutoModerator", ""}
+
+COLUMNS = [
+    "ticker",
+    "date",
+    "comments",
+    "submissions",
+    "comment_authors",
+    "submission_authors",
+    "comment_score",
+    "submission_score",
+]
+SUMMED = COLUMNS[2:]
+
+# Assumed rates for the estimate (not measured): torrent download and zstd + line scan, in
+# megabytes of compressed file per second, and the number of jobs the workflow runs at once.
+ASSUMED_DOWNLOAD_MBPS = 20.0
+ASSUMED_SCAN_MBPS = 40.0
+PARALLEL_JOBS = 20
+MATRIX_LIMIT = 250  # GitHub Actions allows 256 jobs per matrix; run again for the rest
+
+# Words and abbreviations that are not tickers when they stand bare in capitals. A $ in front
+# overrides this list (it is the writer's own marker).
+_STOP_WORDS = """
+A I AM PM AN AS AT BE BY DO GO HE IF IN IS IT ME MY NO OF OK ON OR SO TO UP US WE
+ALL AND ANY ARE BUT CAN DAY DID FOR GET GOT HAD HAS HER HIM HIS HOW ITS LET MAY NEW NOT
+NOW OLD ONE OUR OUT PUT SAY SEE SHE TOO TWO USE WAS WAY WHO WHY YES YET YOU BIG BAD BUY
+CUT END FAR FEW LOT LOW MAN OFF OWN RUN SET SIT TOP TRY WIN WON ASK ADD AGO AIR
+BOTH BACK BEEN BEST CALL COME DOWN EACH EVEN FROM GAIN GAVE GOOD HAVE HERE HOLD HOPE INTO
+JUST KEEP KNOW LAST LIKE LONG LOOK LOSE LOSS MADE MAKE MANY MORE MOST MUCH MUST NEED NEXT
+ONLY OPEN OVER PAST PUMP RISE SAME SELL SOME SUCH SURE TAKE TELL THAN THAT THEM THEN
+THEY THIS TIME TURN VERY WANT WELL WENT WERE WHAT WHEN WILL WITH WORK YEAR YOUR
+ABOUT AFTER AGAIN AHEAD BELOW COULD EVERY FIRST FUCK GOING GREAT LATER NEVER OTHER
+PRICE RIGHT SHORT STILL THEIR THERE THESE THINK THOSE THREE UNTIL WHERE WHICH WHILE
+WORLD WOULD
+DD YOLO CEO CFO COO CTO CIO USA USD EUR GBP JPY CAD CNY IPO ETF ETFS SEC FDA FED FOMC GDP
+CPI PPI PCE PE EPS ATH ATL IV OTM ITM ATM DCA FOMO HODL LOL LMAO ROFL WTF OMG IMO IMHO
+TBH EDIT TLDR NSFW FUD EV AI API IRS NYSE NASDAQ OTC SPAC EOD EOW EOM YTD QE QT BTW FYI
+ASAP PSA TA FA OP ROI CAGR PT SI DTC FTD OI TOS RH IRA HSA ROTH LEAPS LEAP PUTS
+CALLS GUH BRRR TENDIES APES APE GAINS MOASS WSB MOD MODS AMA ELI ELI5 TIL
+IIRC AFAIK IDK IDC NGL SMH FFS FML STFU GTFO RIP GG WP LFG LMFAO EU UK UN NATO
+OPEC WTO IMF ECB BOE BOJ PBOC BLS DOJ FTC FCC EPA DOD NASA FBI CIA NSA TSA DMV
+NYC LA SF DC USPS UPS COVID SARS MERS HIV AIDS ICU ER RN MD PHD MBA CPA CFA LLC INC
+LTD PLC CORP NYT WSJ CNBC CNN BBC MSNBC FOX ABC NBC CBS NPR AP AFP PR HR VP SVP
+EVP QA QC CS IQ ID PC TV DVD GPS SMS PDF CSV URL HTTP HTTPS WWW HTML CPU GPU RAM SSD
+USB OS IOS PS XBOX MMO RPG DLC FPS UFO NASCAR NFL NBA NHL MLB MMA UFC FIFA NCAA MVP
+GOAT YOY QOQ MOM WOW OOF YEP NAH HEY YEAH OKAY SORRY PLEASE THANKS NICE COOL FUCKING
+SHIT DAMN HELL GOD DUDE BRO FUN WILD FAST SLOW HUGE TINY SAFE RISK HIGH
+"""
+STOPLIST = frozenset(_STOP_WORDS.split())
+
+
+# ----------------------------------------------------------------------------------------
+# Ticker extraction
+
+
+_URL = re.compile(r"https?://\S+|www\.\S+")
+_DOLLAR = re.compile(r"(?<![A-Za-z0-9$])\$([A-Za-z]{1,5})(?![A-Za-z0-9]|\.[A-Za-z])")
+_BARE = re.compile(r"(?<![A-Za-z0-9$.@/#_'’-])([A-Z]{2,5})(?![A-Za-z0-9_'’-]|\.[A-Z])")
+
+
+def is_shouting(text: str) -> bool:
+    """Mostly capitals (a long enough text): bare ALL-CAPS words say nothing there."""
+    letters = [c for c in text if c.isalpha()]
+    if len(letters) < SHOUT_MIN_LETTERS:
+        return False
+    return sum(c.isupper() for c in letters) / len(letters) > SHOUT_RATIO
+
+
+class Extractor:
+    """Finds the listed tickers in a text. `symbols` is the upper-case symbol set."""
+
+    def __init__(self, symbols: Iterable[str], stoplist: frozenset[str] = STOPLIST) -> None:
+        self.symbols = frozenset(s for s in symbols if SYMBOL_SHAPE.match(s))
+        self.stoplist = stoplist
+
+    def tickers(self, text: str) -> set[str]:
+        text = _URL.sub(" ", text)
+        found = {m.upper() for m in _DOLLAR.findall(text)} & self.symbols
+        if not is_shouting(text):
+            found |= {
+                m for m in _BARE.findall(text) if m in self.symbols and m not in self.stoplist
+            }
+        return found
+
+
+def load_symbols(path: Path) -> frozenset[str]:
+    """One symbol per line (case and blanks ignored); shapes other than 1-5 letters dropped."""
+    lines = (line.strip().upper() for line in path.read_text(encoding="utf-8").splitlines())
+    return frozenset(s for s in lines if SYMBOL_SHAPE.match(s))
+
+
+# ----------------------------------------------------------------------------------------
+# Aggregation
+
+
+def record_text(kind: str, rec: dict) -> str:
+    """The text that can name a ticker: a comment's body, a submission's title and body."""
+    if kind == "comments":
+        body = rec.get("body")
+        return body if isinstance(body, str) and body not in REMOVED else ""
+    parts = [rec.get("title"), rec.get("selftext")]
+    return "\n".join(p for p in parts if isinstance(p, str) and p not in REMOVED)
+
+
+class Aggregator:
+    """Counts per (ticker, UTC day). Author names are interned to integers and never output."""
+
+    def __init__(self, extractor: Extractor) -> None:
+        self.extractor = extractor
+        self.cells: dict[tuple[str, int], list] = {}
+        self._authors: dict[str, int] = {}
+        self.records = {"comments": 0, "submissions": 0}
+        self.mentions = 0
+
+    def add(self, kind: str, rec: dict) -> None:
+        """Add one comment or submission record (a parsed dump line)."""
+        self.records[kind] += 1
+        try:
+            day = int(rec["created_utc"]) // DAY_SECONDS
+        except (KeyError, TypeError, ValueError):
+            return
+        tickers = self.extractor.tickers(record_text(kind, rec))
+        if not tickers:
+            return
+        slot = 0 if kind == "comments" else 1
+        author = rec.get("author")
+        author_id = None
+        if isinstance(author, str) and author not in SKIP_AUTHORS:
+            author_id = self._authors.setdefault(author, len(self._authors))
+        score = rec.get("score")
+        score = int(score) if isinstance(score, int | float) else 0
+        for ticker in tickers:
+            cell = self.cells.get((ticker, day))
+            if cell is None:
+                cell = self.cells[(ticker, day)] = [0, 0, set(), set(), 0, 0]
+            cell[slot] += 1
+            cell[4 + slot] += score
+            if author_id is not None:
+                cell[2 + slot].add(author_id)
+            self.mentions += 1
+
+    def frame(self) -> pd.DataFrame:
+        rows = [
+            (
+                ticker,
+                dt.date.fromordinal(dt.date(1970, 1, 1).toordinal() + day),
+                c[0],
+                c[1],
+                len(c[2]),
+                len(c[3]),
+                c[4],
+                c[5],
+            )
+            for (ticker, day), c in sorted(self.cells.items())
+        ]
+        out = pd.DataFrame(rows, columns=COLUMNS)
+        out["date"] = pd.to_datetime(out["date"])
+        return out
+
+
+def combine(frames: Iterable[pd.DataFrame]) -> pd.DataFrame:
+    """Add up part files (comments and submissions, several months) per (ticker, date)."""
+    frames = [f for f in frames if len(f)]
+    if not frames:
+        return pd.DataFrame(columns=COLUMNS)
+    both = pd.concat(frames, ignore_index=True)
+    out = both.groupby(["ticker", "date"], as_index=False)[SUMMED].sum()
+    return out.sort_values(["ticker", "date"], ignore_index=True)[COLUMNS]
+
+
+# ----------------------------------------------------------------------------------------
+# Streaming the dump
+
+
+def subreddit_lines(chunks: Iterable[bytes], subreddit: str = SUBREDDIT) -> Iterator[bytes]:
+    """Lines of an ndjson byte stream that carry `"subreddit":"<name>"`. The search runs on the
+    raw chunks (C speed), so only the matching lines are ever split out or parsed."""
+    needle = b'"subreddit":"' + subreddit.encode() + b'"'
+    carry = b""
+    for chunk in chunks:
+        buf = carry + chunk
+        cut = buf.rfind(b"\n")
+        if cut < 0:
+            carry = buf
+            continue
+        body, carry = buf[: cut + 1], buf[cut + 1 :]
+        pos = body.find(needle)
+        while pos >= 0:
+            start = body.rfind(b"\n", 0, pos) + 1
+            end = body.find(b"\n", pos)
+            yield body[start:end]
+            pos = body.find(needle, end)
+    if carry and needle in carry:
+        yield carry
+
+
+def scan(agg: Aggregator, kind: str, chunks: Iterable[bytes], subreddit: str = SUBREDDIT) -> int:
+    """Feed the matching records of a byte stream into `agg`; returns the lines matched.
+    Malformed lines and records of another case-variant subreddit are skipped."""
+    matched = 0
+    for line in subreddit_lines(chunks, subreddit):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if str(rec.get("subreddit", "")).lower() != subreddit.lower():
+            continue
+        matched += 1
+        agg.add(kind, rec)
+    return matched
+
+
+def read_chunks(path: Path) -> Iterator[bytes]:
+    """Byte chunks of a dump file: `.zst` through the zstd binary (long window), else plain."""
+    if path.suffix != ".zst":
+        with path.open("rb") as fh:
+            while chunk := fh.read(CHUNK):
+                yield chunk
+        return
+    exe = shutil.which("zstd")
+    if exe is None:
+        raise RuntimeError("the zstd binary is not installed")
+    proc = subprocess.Popen(  # noqa: S603 - fixed arguments, a path we were given
+        [exe, "-dc", "--long=31", "-q", str(path)], stdout=subprocess.PIPE
+    )
+    assert proc.stdout is not None
+    try:
+        while chunk := proc.stdout.read(CHUNK):
+            yield chunk
+    finally:
+        proc.stdout.close()
+        code = proc.wait()
+    if code != 0:
+        raise RuntimeError(f"zstd failed with exit code {code}")
+
+
+# ----------------------------------------------------------------------------------------
+# Torrents: a tiny bencode reader (to find one file's index) and the plan
+
+
+def bdecode(data: bytes, i: int = 0):
+    """Decode one bencoded value; returns (value, next index). Only what a .torrent needs."""
+    c = data[i : i + 1]
+    if c == b"i":
+        end = data.index(b"e", i)
+        return int(data[i + 1 : end]), end + 1
+    if c in (b"l", b"d"):
+        i += 1
+        items = []
+        while data[i : i + 1] != b"e":
+            value, i = bdecode(data, i)
+            items.append(value)
+        if c == b"l":
+            return items, i + 1
+        return dict(zip(items[::2], items[1::2], strict=True)), i + 1
+    colon = data.index(b":", i)
+    size = int(data[i:colon])
+    return data[colon + 1 : colon + 1 + size], colon + 1 + size
+
+
+def torrent_files(data: bytes) -> list[tuple[str, int]]:
+    """[(path inside the torrent, size)] in torrent order (aria2c's file numbers are 1-based
+    positions in this list)."""
+    info = bdecode(data)[0][b"info"]
+    if b"files" not in info:
+        return [(info[b"name"].decode(), info[b"length"])]
+    return [("/".join(p.decode() for p in f[b"path"]), f[b"length"]) for f in info[b"files"]]
+
+
+def find_file(files: list[tuple[str, int]], name: str) -> tuple[int, int]:
+    """(1-based file number, size) of the file whose base name is `name`."""
+    for number, (path, size) in enumerate(files, start=1):
+        if path.rsplit("/", 1)[-1] == name:
+            return number, size
+    raise KeyError("file not in torrent")
+
+
+def month_range(spec: str) -> list[str]:
+    """'2016-01..2016-03' -> ['2016-01', '2016-02', '2016-03']; one month passes through."""
+    first, _, last = spec.partition("..")
+    start = dt.date.fromisoformat(first + "-01")
+    end = dt.date.fromisoformat((last or first) + "-01")
+    out = []
+    while start <= end:
+        out.append(start.strftime("%Y-%m"))
+        start = (start.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+    return out
+
+
+def parse_database(xml_text: str) -> tuple[dict[str, str], tuple[str, str, str] | None]:
+    """({month: infohash} of the monthly torrents, (first, last, infohash) of the all-months
+    torrent) from the Academic Torrents database listing."""
+    monthly: dict[str, str] = {}
+    big: tuple[str, str, str] | None = None
+    for item in ET.fromstring(xml_text).iter("item"):
+        title = (item.findtext("title") or "").strip()
+        infohash = (item.findtext("infohash") or "").strip().lower()
+        if not infohash:
+            continue
+        if m := MONTH_TITLE.match(title):
+            monthly[m.group(1)] = infohash
+        elif (m := ALL_TITLE.match(title)) and (big is None or m.group(2) > big[1]):
+            big = (m.group(1), m.group(2), infohash)
+    return monthly, big
+
+
+def torrent_for(month: str, monthly: dict[str, str], big) -> str | None:
+    """Infohash holding `month`: its own monthly torrent, else the all-months torrent."""
+    if month in monthly:
+        return monthly[month]
+    if big and big[0] <= month <= big[1]:
+        return big[2]
+    return None
+
+
+def part_name(month: str, kind: str) -> str:
+    return f"wsb_part_{month}_{kind}.parquet"
+
+
+def year_name(year: int | str) -> str:
+    return f"wsb_counts_{year}.parquet"
+
+
+def plan(
+    spec: str,
+    existing: set[str],
+    monthly: dict[str, str],
+    big,
+    *,
+    redo: bool = False,
+) -> tuple[list[dict], dict[str, int]]:
+    """Matrix items {month, kind, infohash, name} still to build, and counts of what was
+    left out. A part already uploaded is skipped unless `redo`."""
+    items: list[dict] = []
+    left = {"uploaded": 0, "no_torrent": 0}
+    for month in month_range(spec):
+        for kind in KINDS:
+            name = part_name(month, kind)
+            infohash = torrent_for(month, monthly, big)
+            if infohash is None:
+                left["no_torrent"] += 1
+            elif name in existing and not redo:
+                left["uploaded"] += 1
+            else:
+                items.append({"month": month, "kind": kind, "infohash": infohash, "name": name})
+    return items, left
+
+
+def http_session() -> requests.Session:
+    session = requests.Session()
+    session.headers["User-Agent"] = USER_AGENT
+    return session
+
+
+def fetch_torrent(session: requests.Session, infohash: str) -> bytes:
+    for attempt in range(1, 4):
+        resp = session.get(TORRENT_URL.format(infohash), timeout=120)
+        if resp.status_code == 200 and resp.content[:1] == b"d":
+            return resp.content
+        if attempt == 3:
+            break
+    raise RuntimeError(f"torrent file not available (HTTP {resp.status_code})")
+
+
+def item_sizes(items: list[dict], session: requests.Session) -> list[int]:
+    """Compressed size of each item's file, from the .torrent files (one fetch per torrent)."""
+    cache: dict[str, list[tuple[str, int]]] = {}
+    sizes = []
+    for item in items:
+        files = cache.get(item["infohash"])
+        if files is None:
+            files = cache[item["infohash"]] = torrent_files(
+                fetch_torrent(session, item["infohash"])
+            )
+        sizes.append(find_file(files, f"{PREFIX[item['kind']]}_{item['month']}.zst")[1])
+    return sizes
+
+
+def estimate(items: list[dict], sizes: list[int]) -> dict:
+    """Total size and expected runtime of the planned items. The rates are assumptions (module
+    constants), not measurements."""
+    per_year: dict[str, int] = {}
+    for item, size in zip(items, sizes, strict=True):
+        per_year[item["month"][:4]] = per_year.get(item["month"][:4], 0) + size
+    seconds = [s / 1e6 / ASSUMED_DOWNLOAD_MBPS + s / 1e6 / ASSUMED_SCAN_MBPS for s in sizes]
+    longest = max(seconds, default=0)
+    return {
+        "files": len(items),
+        "total_gb": sum(sizes) / 1e9,
+        "per_year_gb": {y: v / 1e9 for y, v in sorted(per_year.items())},
+        "longest_job_min": longest / 60,
+        "job_hours": sum(seconds) / 3600,
+        "wall_hours": max(sum(seconds) / 3600 / PARALLEL_JOBS, longest / 3600),
+    }
+
+
+# ----------------------------------------------------------------------------------------
+# One job: download one file, count, delete
+
+
+def download_file(infohash: str, name: str, dest: Path, session: requests.Session) -> Path:
+    """Download only `name` out of the torrent with aria2c into `dest`; returns its path."""
+    dest.mkdir(parents=True, exist_ok=True)
+    torrent = dest / "t.torrent"
+    torrent.write_bytes(fetch_torrent(session, infohash))
+    number, size = find_file(torrent_files(torrent.read_bytes()), name)
+    status(f"download: file {number} of the torrent, {size / 1e9:.1f} GB")
+    cmd = [
+        "aria2c",
+        "--seed-time=0",
+        "--file-allocation=none",
+        f"--select-file={number}",
+        "--bt-stop-timeout=1800",
+        "--summary-interval=300",
+        "--console-log-level=error",
+        "--enable-dht=true",
+        "--max-connection-per-server=1",
+        f"--dir={dest}",
+        str(torrent),
+    ]
+    code = subprocess.run(cmd, check=False).returncode  # noqa: S603
+    found = [p for p in dest.rglob(name) if p.is_file()]
+    if code != 0 or not found or found[0].stat().st_size != size:
+        raise RuntimeError(f"download failed (aria2c exit code {code})")
+    return found[0]
+
+
+def build(month: str, kind: str, infohash: str, symbols: Path, out: Path, work: Path) -> int:
+    """Build one part file (one month, one kind). Never writes an empty or partial file."""
+    extractor = Extractor(load_symbols(symbols))
+    status(f"WSB {month} {kind}: {len(extractor.symbols)} symbols")
+    name = f"{PREFIX[kind]}_{month}.zst"
+    path = download_file(infohash, name, work, http_session())
+    agg = Aggregator(extractor)
+    try:
+        matched = scan(agg, kind, read_chunks(path))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)  # the raw dump never stays on disk
+    frame = agg.frame()
+    status(
+        f"WSB {month} {kind}: {matched} records of the subreddit, "
+        f"{agg.mentions} mentions, {len(frame)} rows"
+    )
+    if matched == 0:
+        return 1  # the dump holds the subreddit every month from 2012: a zero means a bad read
+    out.mkdir(parents=True, exist_ok=True)
+    tmp = out / (part_name(month, kind) + ".tmp")
+    frame.to_parquet(tmp, **PARQUET_OPTIONS)
+    tmp.replace(out / part_name(month, kind))
+    return 0
+
+
+# ----------------------------------------------------------------------------------------
+# Merge parts into one file per year, symbols, check
+
+
+def merge(folder: Path, spec: str, out: Path, existing: set[str], *, redo: bool = False) -> int:
+    """One wsb_counts_YYYY.parquet per year whose months (inside `spec`) all have both parts.
+    A year file already uploaded is rebuilt only with `redo`."""
+    months = month_range(spec)
+    have = {p.name for p in folder.glob("wsb_part_*.parquet")}
+    written = 0
+    for year in sorted({m[:4] for m in months}):
+        wanted = [part_name(m, k) for m in months if m[:4] == year for k in KINDS]
+        missing = [n for n in wanted if n not in have]
+        if missing:
+            status(f"WSB {year}: {len(missing)} of {len(wanted)} parts missing, no year file")
+            continue
+        if year_name(year) in existing and not redo:
+            status(f"WSB {year}: year file already uploaded, skipped")
+            continue
+        frame = combine(pd.read_parquet(folder / n) for n in wanted)
+        out.mkdir(parents=True, exist_ok=True)
+        frame.to_parquet(out / year_name(year), **PARQUET_OPTIONS)
+        status(f"WSB {year}: {len(wanted)} parts, {len(frame)} rows")
+        written += 1
+    return 0
+
+
+def symbols_from_sources(universe_dir: Path | None) -> list[str]:
+    """Every symbol Alpaca knows (listed or delisted) plus the tickers of the private universe
+    snapshots, when a folder of them is given."""
+    import os
+
+    from trading_os.alpaca import AlpacaClient, stock_symbols
+
+    found: set[str] = set()
+    key, secret = (
+        os.environ.get("ALPACA_API_KEY_ID", ""),
+        os.environ.get("ALPACA_API_SECRET_KEY", ""),
+    )
+    if key and secret:
+        found |= set(stock_symbols(AlpacaClient(key, secret)))
+        status(f"WSB symbols: {len(found)} from the broker asset list")
+    if universe_dir and universe_dir.exists():
+        before = len(found)
+        for file in sorted(universe_dir.glob("*/*.parquet")):
+            found |= set(pd.read_parquet(file, columns=["ticker"])["ticker"].astype(str))
+        status(f"WSB symbols: {len(found) - before} more from the universe snapshots")
+    return sorted(s for s in found if SYMBOL_SHAPE.match(s))
+
+
+def check(folder: Path) -> int:
+    files = sorted(folder.glob("wsb_counts_*.parquet"))
+    rows = sum(len(pd.read_parquet(f, columns=["ticker"])) for f in files)
+    status(f"WSB: {len(files)} year files, {rows} rows")
+    return 0 if files else 1
+
+
+def note(message: str) -> None:
+    """Status line on stderr: the plan command keeps stdout for the matrix JSON."""
+    print(message, file=sys.stderr, flush=True)
+
+
+def _main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="WallStreetBets mention counts per ticker/day")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("plan", help="print the matrix JSON of the part files still to build")
+    p.add_argument("--months", required=True, help="FIRST..LAST as YYYY-MM")
+    p.add_argument("--existing", type=Path, help="text file, one uploaded asset name per line")
+    p.add_argument("--redo", action="store_true")
+    p.add_argument("--max-gb", type=float, default=55.0, help="skip files larger than this")
+    p.add_argument("--limit", type=int, default=MATRIX_LIMIT, help="most jobs in one run")
+    p.add_argument("--estimate-only", action="store_true", help="log sizes and runtime, no matrix")
+    b = sub.add_parser("build", help="download one monthly file and count it")
+    b.add_argument("--month", required=True)
+    b.add_argument("--kind", required=True, choices=KINDS)
+    b.add_argument("--infohash", required=True)
+    b.add_argument("--symbols", type=Path, required=True)
+    b.add_argument("--out", type=Path, required=True)
+    b.add_argument("--work", type=Path, required=True, help="scratch folder, deleted afterwards")
+    f = sub.add_parser("file", help="count a local dump file (.zst or plain ndjson)")
+    f.add_argument("path", type=Path)
+    f.add_argument("--kind", required=True, choices=KINDS)
+    f.add_argument("--symbols", type=Path, required=True)
+    f.add_argument("--out", type=Path, required=True, help="parquet file to write")
+    m = sub.add_parser("merge", help="combine part files into one file per year")
+    m.add_argument("folder", type=Path)
+    m.add_argument("--months", required=True)
+    m.add_argument("--existing", type=Path)
+    m.add_argument("--redo", action="store_true")
+    m.add_argument("--out", type=Path, required=True)
+    s = sub.add_parser("symbols", help="write the symbol list (broker assets + universe)")
+    s.add_argument("--universe-dir", type=Path)
+    s.add_argument("--out", type=Path, required=True)
+    c = sub.add_parser("check", help="count the year files and rows in a folder")
+    c.add_argument("folder", type=Path)
+    args = parser.parse_args(argv)
+
+    if args.cmd == "plan":
+        have = set(args.existing.read_text().split()) if args.existing else set()
+        session = http_session()
+        resp = session.get(DATABASE_URL, timeout=120)
+        resp.raise_for_status()
+        monthly, big = parse_database(resp.text)
+        items, left = plan(args.months, have, monthly, big, redo=args.redo)
+        sizes = item_sizes(items, session)
+        too_big = sum(size > args.max_gb * 1e9 for size in sizes)
+        kept = [(i, z) for i, z in zip(items, sizes, strict=True) if z <= args.max_gb * 1e9]
+        items = [i for i, _ in kept]
+        info = estimate(items, [z for _, z in kept])
+        later = max(len(items) - args.limit, 0)
+        items = items[: args.limit]
+        note(
+            f"WSB plan: {len(items)} files to build, {left['uploaded']} already uploaded, "
+            f"{left['no_torrent']} without a torrent, {too_big} over {args.max_gb:g} GB left out, "
+            f"{later} left for a next run (at most {args.limit} jobs per run)"
+        )
+        note(
+            f"WSB estimate: {info['total_gb']:.0f} GB to download, longest job "
+            f"{info['longest_job_min']:.0f} min, {info['job_hours']:.0f} job hours, about "
+            f"{info['wall_hours']:.1f} h wall time on {PARALLEL_JOBS} jobs (assumed "
+            f"{ASSUMED_DOWNLOAD_MBPS:g} MB/s download, {ASSUMED_SCAN_MBPS:g} MB/s scan)"
+        )
+        for year, gb in info["per_year_gb"].items():
+            note(f"WSB estimate {year}: {gb:.0f} GB")
+        matrix = {"include": [] if args.estimate_only else items}
+        print(json.dumps(matrix))
+        return 0
+    if args.cmd == "build":
+        return build(args.month, args.kind, args.infohash, args.symbols, args.out, args.work)
+    if args.cmd == "file":
+        agg = Aggregator(Extractor(load_symbols(args.symbols)))
+        matched = scan(agg, args.kind, read_chunks(args.path))
+        frame = agg.frame()
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        frame.to_parquet(args.out, **PARQUET_OPTIONS)
+        status(f"WSB file: {matched} records, {agg.mentions} mentions, {len(frame)} rows")
+        return 0 if matched else 1
+    if args.cmd == "merge":
+        have = set(args.existing.read_text().split()) if args.existing else set()
+        return merge(args.folder, args.months, args.out, have, redo=args.redo)
+    if args.cmd == "symbols":
+        symbols = symbols_from_sources(args.universe_dir)
+        status(f"WSB symbols: {len(symbols)} in the list")
+        if not symbols:
+            return 1
+        args.out.write_text("\n".join(symbols) + "\n", encoding="utf-8")
+        return 0
+    return check(args.folder)
+
+
+def main(argv: list[str] | None = None) -> int:
+    from trading_os.logsafe import run_guarded
+
+    return run_guarded(lambda: _main(argv), None, "WSB")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

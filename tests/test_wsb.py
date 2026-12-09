@@ -1,0 +1,383 @@
+"""WallStreetBets mention counting on synthetic records (no network, no real tickers)."""
+
+import datetime as dt
+import json
+import shutil
+
+import pandas as pd
+import pytest
+
+from trading_os import wsb
+
+SYMBOLS = {"AAAA", "BBB", "CCCC", "DD", "YOLO", "ALL", "ZZ", "QQQQQ"}
+DAY1 = int(dt.datetime(2021, 3, 1, 12, tzinfo=dt.UTC).timestamp())
+DAY1_LATE = int(dt.datetime(2021, 3, 1, 23, 59, 59, tzinfo=dt.UTC).timestamp())
+DAY2 = int(dt.datetime(2021, 3, 2, 0, 0, 0, tzinfo=dt.UTC).timestamp())
+
+
+@pytest.fixture
+def extractor():
+    return wsb.Extractor(SYMBOLS)
+
+
+def comment(body, ts=DAY1, author="u1", score=1, sub=wsb.SUBREDDIT):
+    return {"subreddit": sub, "body": body, "created_utc": ts, "author": author, "score": score}
+
+
+def submission(title, selftext="", ts=DAY1, author="u1", score=1):
+    return {
+        "subreddit": wsb.SUBREDDIT,
+        "title": title,
+        "selftext": selftext,
+        "created_utc": ts,
+        "author": author,
+        "score": score,
+    }
+
+
+class TestExtraction:
+    def test_bare_all_caps_symbol(self, extractor):
+        assert extractor.tickers("I think AAAA will moon, also BBB.") == {"AAAA", "BBB"}
+
+    def test_unknown_and_lower_case_words_are_ignored(self, extractor):
+        assert extractor.tickers("aaaa and Bbb and XYZW and Aaaa") == set()
+
+    def test_dollar_prefix_any_case(self, extractor):
+        assert extractor.tickers("loading $aaaa and $BBB today") == {"AAAA", "BBB"}
+
+    def test_dollar_prefix_overrides_the_stoplist(self, extractor):
+        assert "ALL" in wsb.STOPLIST
+        assert extractor.tickers("this is ALL for now") == set()
+        assert extractor.tickers("this is $ALL for now") == {"ALL"}
+
+    def test_stoplist_words_and_acronyms(self, extractor):
+        assert extractor.tickers("DD says YOLO on this one") == set()
+
+    def test_prices_are_not_tickers(self, extractor):
+        assert extractor.tickers("bought at $5 and $12.50, sold $CCCC1") == set()
+
+    def test_longer_words_do_not_match_inside(self, extractor):
+        assert extractor.tickers("AAAAA BBBB CCCCS XAAAA") == set()
+
+    def test_urls_and_handles_are_dropped(self, extractor):
+        text = "see https://example.com/AAAA/BBB and @CCCC and #ZZ and u/ZZ"
+        assert extractor.tickers(text) == set()
+
+    def test_single_letters_and_class_shares_are_not_bare_matches(self):
+        ex = wsb.Extractor({"A", "BBB"})
+        assert ex.tickers("A BBB.B") == set()
+        assert ex.tickers("$A is up") == {"A"}
+
+    def test_a_ticker_counts_once_per_text(self, extractor):
+        assert extractor.tickers("AAAA AAAA $AAAA aaaa") == {"AAAA"}
+
+    def test_shouting_keeps_only_dollar_tickers(self, extractor):
+        text = "BUY AAAA NOW AND HOLD BBB UNTIL THE MOON $CCCC"
+        assert wsb.is_shouting(text)
+        assert extractor.tickers(text) == {"CCCC"}
+
+    def test_short_capital_text_is_not_shouting(self, extractor):
+        assert not wsb.is_shouting("AAAA")
+        assert extractor.tickers("AAAA") == {"AAAA"}
+
+    def test_symbol_shapes(self):
+        ex = wsb.Extractor({"AAA", "BRK.B", "toolong", "ABCDEF", ""})
+        assert ex.symbols == {"AAA"}
+
+    def test_load_symbols(self, tmp_path):
+        path = tmp_path / "s.txt"
+        path.write_text("aaaa\n\n BBB \nBRK.B\nTOOLONGX\n", encoding="utf-8")
+        assert wsb.load_symbols(path) == {"AAAA", "BBB"}
+
+
+class TestAggregation:
+    def test_counts_authors_and_scores_per_ticker_and_day(self, extractor):
+        agg = wsb.Aggregator(extractor)
+        agg.add("comments", comment("AAAA is it", author="u1", score=5))
+        agg.add("comments", comment("AAAA again", author="u1", score=-2))
+        agg.add("comments", comment("$AAAA and BBB", author="u2", score=3))
+        agg.add("submissions", submission("AAAA thread", author="u3", score=100))
+        frame = agg.frame().set_index("ticker")
+        a, b = frame.loc["AAAA"], frame.loc["BBB"]
+        assert (a.comments, a.submissions) == (3, 1)
+        assert (a.comment_authors, a.submission_authors) == (2, 1)
+        assert (a.comment_score, a.submission_score) == (6, 100)
+        assert (b.comments, b.submissions, b.comment_authors, b.comment_score) == (1, 0, 1, 3)
+
+    def test_day_bucketing_is_utc(self, extractor):
+        agg = wsb.Aggregator(extractor)
+        agg.add("comments", comment("AAAA", ts=DAY1))
+        agg.add("comments", comment("AAAA", ts=DAY1_LATE))
+        agg.add("comments", comment("AAAA", ts=DAY2))
+        frame = agg.frame()
+        assert list(frame["date"]) == [pd.Timestamp("2021-03-01"), pd.Timestamp("2021-03-02")]
+        assert list(frame["comments"]) == [2, 1]
+
+    def test_string_timestamps_are_read(self, extractor):
+        agg = wsb.Aggregator(extractor)
+        agg.add("comments", comment("AAAA", ts=str(DAY1)))
+        assert len(agg.frame()) == 1
+
+    def test_submission_text_is_title_plus_body(self, extractor):
+        agg = wsb.Aggregator(extractor)
+        agg.add("submissions", submission("nothing here", selftext="BBB inside"))
+        agg.add("submissions", submission("AAAA", selftext="[removed]"))
+        frame = agg.frame().set_index("ticker")
+        assert set(frame.index) == {"AAAA", "BBB"}
+
+    def test_removed_bodies_and_deleted_authors(self, extractor):
+        agg = wsb.Aggregator(extractor)
+        agg.add("comments", comment("[deleted]"))
+        agg.add("comments", comment("[removed]"))
+        agg.add("comments", comment("AAAA", author="[deleted]"))
+        agg.add("comments", comment("AAAA", author="AutoModerator"))
+        frame = agg.frame()
+        assert list(frame["comments"]) == [2]
+        assert list(frame["comment_authors"]) == [0]
+        assert agg.records["comments"] == 4
+
+    def test_bad_records_do_not_break_the_run(self, extractor):
+        agg = wsb.Aggregator(extractor)
+        agg.add("comments", {"body": "AAAA"})  # no timestamp
+        agg.add("comments", {"body": "AAAA", "created_utc": "x"})
+        agg.add("comments", {"body": 5, "created_utc": DAY1})
+        agg.add("comments", {"body": "AAAA", "created_utc": DAY1, "score": None, "author": None})
+        frame = agg.frame()
+        assert list(frame["comments"]) == [1]
+        assert list(frame["comment_score"]) == [0]
+
+    def test_no_text_or_user_names_in_the_output(self, extractor):
+        agg = wsb.Aggregator(extractor)
+        agg.add("comments", comment("AAAA secret words", author="someuser"))
+        frame = agg.frame()
+        assert list(frame.columns) == wsb.COLUMNS
+        assert "someuser" not in frame.to_csv()
+        assert "secret" not in frame.to_csv()
+
+    def test_empty_frame_has_the_columns(self, extractor):
+        frame = wsb.Aggregator(extractor).frame()
+        assert list(frame.columns) == wsb.COLUMNS
+        assert len(frame) == 0
+
+    def test_combine_adds_parts(self, extractor):
+        one, two = wsb.Aggregator(extractor), wsb.Aggregator(extractor)
+        one.add("comments", comment("AAAA", score=2))
+        two.add("submissions", submission("AAAA", score=7))
+        two.add("comments", comment("BBB"))
+        both = wsb.combine([one.frame(), two.frame(), pd.DataFrame(columns=wsb.COLUMNS)])
+        a = both.set_index("ticker").loc["AAAA"]
+        assert (a.comments, a.submissions, a.comment_score, a.submission_score) == (1, 1, 2, 7)
+        assert list(both["ticker"]) == ["AAAA", "BBB"]
+        assert len(wsb.combine([])) == 0
+
+
+def lines(*records, other=()):
+    out = [json.dumps(r, separators=(",", ":")) for r in records]
+    out += [json.dumps(r, separators=(",", ":")) for r in other]
+    return "\n".join(out).encode() + b"\n"
+
+
+class TestStreaming:
+    def test_only_the_subreddit_lines_are_returned(self):
+        data = lines(
+            comment("AAAA"),
+            comment("BBB", sub="other"),
+            comment("CCCC"),
+        )
+        got = [json.loads(x)["body"] for x in wsb.subreddit_lines([data])]
+        assert got == ["AAAA", "CCCC"]
+
+    def test_lines_split_across_chunks(self):
+        data = lines(comment("AAAA one"), comment("BBB two"), comment("CCCC three"))
+        for size in (1, 7, 50, len(data)):
+            chunks = [data[i : i + size] for i in range(0, len(data), size)]
+            got = [json.loads(x)["body"] for x in wsb.subreddit_lines(chunks)]
+            assert got == ["AAAA one", "BBB two", "CCCC three"], size
+
+    def test_last_line_without_newline(self):
+        data = lines(comment("AAAA")).rstrip(b"\n")
+        assert len(list(wsb.subreddit_lines([data]))) == 1
+
+    def test_scan_skips_malformed_lines_and_foreign_mentions(self, extractor):
+        foreign = comment("AAAA", sub="other")
+        foreign["body"] = 'quote "subreddit":"wallstreetbets" AAAA'
+        data = lines(comment("AAAA ok"), foreign) + b'{"subreddit":"wallstreetbets" broken\n'
+        agg = wsb.Aggregator(extractor)
+        assert wsb.scan(agg, "comments", [data]) == 1
+        assert list(agg.frame()["comments"]) == [1]
+
+    def test_scan_uses_the_kind(self, extractor):
+        data = lines(submission("AAAA", "BBB"))
+        agg = wsb.Aggregator(extractor)
+        wsb.scan(agg, "submissions", [data])
+        assert agg.records == {"comments": 0, "submissions": 1}
+        assert set(agg.frame()["ticker"]) == {"AAAA", "BBB"}
+
+    def test_read_plain_file(self, tmp_path):
+        path = tmp_path / "x.ndjson"
+        path.write_bytes(lines(comment("AAAA")))
+        assert b"AAAA" in b"".join(wsb.read_chunks(path))
+
+    @pytest.mark.skipif(shutil.which("zstd") is None, reason="zstd binary not installed")
+    def test_read_zst_file(self, tmp_path):
+        import subprocess
+
+        raw = tmp_path / "x.ndjson"
+        raw.write_bytes(lines(comment("AAAA")))
+        subprocess.run(
+            ["zstd", "-q", "--long=27", str(raw), "-o", str(tmp_path / "x.zst")], check=True
+        )
+        assert b"AAAA" in b"".join(wsb.read_chunks(tmp_path / "x.zst"))
+
+
+def bencode(value) -> bytes:
+    if isinstance(value, int):
+        return b"i%de" % value
+    if isinstance(value, bytes):
+        return b"%d:%s" % (len(value), value)
+    if isinstance(value, str):
+        return bencode(value.encode())
+    if isinstance(value, list):
+        return b"l" + b"".join(bencode(v) for v in value) + b"e"
+    items = sorted((k.encode(), v) for k, v in value.items())
+    return b"d" + b"".join(bencode(k) + bencode(v) for k, v in items) + b"e"
+
+
+class TestTorrent:
+    def torrent(self):
+        files = [
+            {"length": 10, "path": ["comments", "RC_2012-01.zst"]},
+            {"length": 20, "path": ["comments", "RC_2012-02.zst"]},
+            {"length": 30, "path": ["submissions", "RS_2012-02.zst"]},
+        ]
+        return bencode({"announce": "x", "info": {"name": "reddit", "files": files}})
+
+    def test_files_and_lookup(self):
+        files = wsb.torrent_files(self.torrent())
+        assert files[0] == ("comments/RC_2012-01.zst", 10)
+        assert wsb.find_file(files, "RS_2012-02.zst") == (3, 30)
+        assert wsb.find_file(files, "RC_2012-02.zst") == (2, 20)
+        with pytest.raises(KeyError):
+            wsb.find_file(files, "RC_2012-03.zst")
+
+    def test_single_file_torrent(self):
+        data = bencode({"info": {"name": "a.zst", "length": 5}})
+        assert wsb.torrent_files(data) == [("a.zst", 5)]
+
+    def test_database_listing(self):
+        xml = """<rss><channel>
+        <item><title>Reddit comments/submissions 2005-06 to 2024-12</title>
+        <infohash>AAA</infohash></item>
+        <item><title>Reddit comments/submissions 2025-01</title><infohash>bbb</infohash></item>
+        <item><title>Reddit comments/submissions 2024-04</title><infohash>ccc</infohash></item>
+        <item><title>Reddit subreddits metadata 2024-01</title><infohash>ddd</infohash></item>
+        <item><title>Something else</title><infohash>eee</infohash></item>
+        </channel></rss>"""
+        monthly, big = wsb.parse_database(xml)
+        assert monthly == {"2025-01": "bbb", "2024-04": "ccc"}
+        assert big == ("2005-06", "2024-12", "aaa")
+        assert wsb.torrent_for("2025-01", monthly, big) == "bbb"
+        assert wsb.torrent_for("2024-04", monthly, big) == "ccc"
+        assert wsb.torrent_for("2016-05", monthly, big) == "aaa"
+        assert wsb.torrent_for("2025-06", monthly, big) is None
+        assert wsb.torrent_for("2004-01", monthly, big) is None
+
+
+class TestPlan:
+    monthly = {"2025-01": "bbb"}
+    big = ("2005-06", "2024-12", "aaa")
+
+    def test_month_range(self):
+        assert wsb.month_range("2020-11..2021-02") == ["2020-11", "2020-12", "2021-01", "2021-02"]
+        assert wsb.month_range("2021-05") == ["2021-05"]
+
+    def test_plan_lists_both_kinds_and_skips_uploaded(self):
+        existing = {wsb.part_name("2024-12", "comments")}
+        items, left = wsb.plan("2024-12..2025-01", existing, self.monthly, self.big)
+        assert [(i["month"], i["kind"], i["infohash"]) for i in items] == [
+            ("2024-12", "submissions", "aaa"),
+            ("2025-01", "comments", "bbb"),
+            ("2025-01", "submissions", "bbb"),
+        ]
+        assert left == {"uploaded": 1, "no_torrent": 0}
+        assert items[0]["name"] == "wsb_part_2024-12_submissions.parquet"
+
+    def test_redo_and_missing_torrent(self):
+        existing = {wsb.part_name("2024-12", "comments")}
+        items, left = wsb.plan("2024-12..2025-02", existing, self.monthly, self.big, redo=True)
+        assert len(items) == 4
+        assert left == {"uploaded": 0, "no_torrent": 2}
+
+    def test_estimate(self):
+        items = [
+            {"month": "2020-01", "kind": "comments"},
+            {"month": "2020-02", "kind": "comments"},
+            {"month": "2021-01", "kind": "comments"},
+        ]
+        info = wsb.estimate(items, [10**9, 2 * 10**9, 3 * 10**9])
+        assert info["files"] == 3
+        assert info["total_gb"] == pytest.approx(6.0)
+        assert info["per_year_gb"] == {"2020": pytest.approx(3.0), "2021": pytest.approx(3.0)}
+        assert info["longest_job_min"] > 0
+        assert wsb.estimate([], [])["wall_hours"] == 0
+
+
+class TestMerge:
+    def part(self, folder, month, kind, ticker="AAAA"):
+        agg = wsb.Aggregator(wsb.Extractor(SYMBOLS))
+        ts = int(dt.datetime.fromisoformat(month + "-05T12:00:00+00:00").timestamp())
+        rec = comment(ticker, ts=ts) if kind == "comments" else submission(ticker, ts=ts)
+        agg.add(kind, rec)
+        agg.frame().to_parquet(folder / wsb.part_name(month, kind))
+
+    def test_year_file_needs_every_part(self, tmp_path):
+        parts, out = tmp_path / "parts", tmp_path / "out"
+        parts.mkdir()
+        for month in ("2021-01", "2021-02"):
+            for kind in wsb.KINDS:
+                self.part(parts, month, kind)
+        self.part(parts, "2022-01", "comments")  # the submissions part of 2022 is missing
+        assert wsb.merge(parts, "2021-01..2022-01", out, set()) == 0
+        # 2021 asks for 12 months, only 2 are there: nothing is written
+        assert not list(out.glob("*.parquet"))
+        assert wsb.merge(parts, "2021-01..2021-02", out, set()) == 0
+        frame = pd.read_parquet(out / "wsb_counts_2021.parquet")
+        assert len(frame) == 2
+        assert list(frame["comments"]) == [1, 1] and list(frame["submissions"]) == [1, 1]
+
+    def test_existing_year_file_is_kept_unless_redo(self, tmp_path):
+        parts, out = tmp_path / "parts", tmp_path / "out"
+        parts.mkdir()
+        for kind in wsb.KINDS:
+            self.part(parts, "2021-03", kind)
+        have = {wsb.year_name(2021)}
+        wsb.merge(parts, "2021-03", out, have)
+        assert not list(out.glob("*.parquet"))
+        wsb.merge(parts, "2021-03", out, have, redo=True)
+        assert (out / "wsb_counts_2021.parquet").exists()
+        assert wsb.check(out) == 0
+        assert wsb.check(tmp_path / "none") == 1
+
+
+def test_file_command_round_trip(tmp_path):
+    symbols = tmp_path / "s.txt"
+    symbols.write_text("AAAA\nBBB\n", encoding="utf-8")
+    dump = tmp_path / "RC_2021-03.ndjson"
+    dump.write_bytes(lines(comment("AAAA and $BBB", ts=DAY1), comment("nothing", ts=DAY2)))
+    out = tmp_path / "o" / "part.parquet"
+    assert (
+        wsb.main(
+            ["file", str(dump), "--kind", "comments", "--symbols", str(symbols), "--out", str(out)]
+        )
+        == 0
+    )
+    frame = pd.read_parquet(out)
+    assert sorted(frame["ticker"]) == ["AAAA", "BBB"]
+    empty = tmp_path / "empty.ndjson"
+    empty.write_bytes(lines(comment("x", sub="other")))
+    assert (
+        wsb.main(
+            ["file", str(empty), "--kind", "comments", "--symbols", str(symbols), "--out", str(out)]
+        )
+        == 1
+    )
