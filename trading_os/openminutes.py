@@ -18,6 +18,12 @@ day by relative volume above 1, and for those the full-day 1-minute bars 09:30-1
 computed on split-adjusted bars (`adj_factor`) and restated on the price basis of the session
 before the day; the prior-close test uses that session's raw close.
 
+Stage `bars30`: for every session and every stock of the open5 universe the 30-minute bars of
+the regular session (09:30-15:59 ET, 13 bars, SIP, raw prices) as `bars30_YYYY-MM.parquet`:
+symbol, day, bar start (ET wall clock), open, high, low, close, volume, vwap, trade_count.
+Compact dtypes (float32 prices, int64 volume, categorical symbol). A bar exists only when the
+stock traded in those 30 minutes. A job builds several months so the matrix stays small.
+
 Alpaca free plan: at most 180 requests a minute.
 """
 
@@ -47,7 +53,7 @@ from trading_os.gapminutes import (
 )
 from trading_os.logsafe import status
 
-STAGES = ("open5", "days")
+STAGES = ("open5", "days", "bars30")
 LOOKBACK = 14  # prior sessions for relative volume, mean volume and ATR
 TOP_N = 50
 MIN_PRICE = 5.0  # prior close above
@@ -57,6 +63,11 @@ MINUTE_BATCH = 500  # symbols per request: 500 x 5 bars fits one 10,000-bar page
 DAY_BATCH = 50  # symbols per full-day request (about two pages)
 DAY_PAGES = 2  # planning figure: 50 x 390 bars over 10,000-bar pages
 OPEN_MINUTES = 5
+BARS30_BATCH = 200  # symbols per request; a request asks for the whole month, pages fill up
+BARS30_PAGE = 10_000  # bars the API returns per page
+BARS30_PER_DAY = 13  # 09:30 .. 15:30 starts: upper bound of bars per stock and session
+BARS30_MONTHS_PER_JOB = 12  # about 150-250 requests a month, so far under the job timeout
+BARS30_SESSION = (9 * 60 + 30, 16 * 60)  # minutes after midnight ET, end exclusive
 FIELDS = ("o", "h", "l", "c", "v")
 OPEN5_COLUMNS = [
     "symbol",
@@ -66,6 +77,7 @@ OPEN5_COLUMNS = [
     "adj_factor",
 ]
 RANK_COLUMNS = ["symbol", "day", "rvol", "rank", "atr14", "avgvol14", "prior_close"]
+BARS30_COLUMNS = ["symbol", "day", "start", "o", "h", "l", "c", "v", "vwap", "trade_count"]
 DAY_COLUMNS = ["symbol", "day", "ts", "o", "h", "l", "c", "v"]
 
 
@@ -81,15 +93,28 @@ def day_name(month: str) -> str:
     return f"orbday_{month}.parquet"
 
 
+def bars30_name(month: str) -> str:
+    return f"bars30_{month}.parquet"
+
+
 def previous_month(month: str) -> str:
     y, m = int(month[:4]), int(month[5:7])
     return f"{y - 1:04d}-12" if m == 1 else f"{y:04d}-{m - 1:02d}"
 
 
-def plan(stage: str, spec: str, existing: Iterable[str], *, redo: bool = False) -> list[dict]:
+def plan(
+    stage: str,
+    spec: str,
+    existing: Iterable[str],
+    *,
+    redo: bool = False,
+    per_job: int = BARS30_MONTHS_PER_JOB,
+) -> list[dict]:
     """Matrix items still to build. `open5`: months whose file is not uploaded. `days`: months
     whose open5 file is uploaded and whose previous month's is too (the earliest uploaded month
-    is allowed to have no predecessor), and whose two outputs are not both uploaded."""
+    is allowed to have no predecessor), and whose two outputs are not both uploaded. `bars30`:
+    months whose file is not uploaded, grouped `per_job` months to a job ("months" is the
+    space-separated list, "month" the first, "name" the first file)."""
     have = set(existing)
     months = month_range(spec)
     if stage == "open5":
@@ -97,6 +122,13 @@ def plan(stage: str, spec: str, existing: Iterable[str], *, redo: bool = False) 
             {"month": m, "prev": previous_month(m), "name": open5_name(m)}
             for m in months
             if redo or open5_name(m) not in have
+        ]
+    if stage == "bars30":
+        todo = [m for m in months if redo or bars30_name(m) not in have]
+        size = max(1, per_job)
+        return [
+            {"month": g[0], "months": " ".join(g), "name": bars30_name(g[0])}
+            for g in (todo[k : k + size] for k in range(0, len(todo), size))
         ]
     uploaded = sorted(n[6:13] for n in have if n.startswith("open5_") and n.endswith(".parquet"))
     earliest = uploaded[0] if uploaded else None
@@ -250,6 +282,86 @@ def build_open5(
     )
 
 
+# ---------------------------------------------------------------- stage bars30
+
+
+def bars30_rows(bars: pd.DataFrame) -> pd.DataFrame:
+    """Client 30-minute bars -> bars30 rows with compact dtypes, regular session only
+    (bars starting 09:30-15:59 ET). `start` is the ET wall-clock start of the bar."""
+    from trading_os.metrics import NEW_YORK
+
+    if bars.empty:
+        return pd.DataFrame(columns=BARS30_COLUMNS)
+    local = bars["ts"].dt.tz_convert(NEW_YORK)
+    minutes = local.dt.hour * 60 + local.dt.minute
+    keep = ((minutes >= BARS30_SESSION[0]) & (minutes < BARS30_SESSION[1])).to_numpy()
+    out = pd.DataFrame(
+        {
+            "symbol": bars["ticker"].to_numpy(),
+            "day": local.dt.date.to_numpy(),
+            "start": local.dt.tz_localize(None).to_numpy(),
+            "o": bars["open"].to_numpy(dtype="float32"),
+            "h": bars["high"].to_numpy(dtype="float32"),
+            "l": bars["low"].to_numpy(dtype="float32"),
+            "c": bars["close"].to_numpy(dtype="float32"),
+            "v": bars["volume"].fillna(0).to_numpy(dtype="int64"),
+            "vwap": bars["vwap"].to_numpy(dtype="float32"),
+            "trade_count": bars["trades"].fillna(0).to_numpy(dtype="int32"),
+        }
+    )
+    out = out[keep].drop_duplicates(["symbol", "start"])
+    out["symbol"] = out["symbol"].astype("category")
+    return out[BARS30_COLUMNS].sort_values(["symbol", "start"]).reset_index(drop=True)
+
+
+def bars30_window(first: dt.date, last: dt.date, today: dt.date) -> tuple[dt.datetime, dt.datetime]:
+    """UTC window covering the sessions of the month, never reaching today (SIP is refused
+    for the last 15 minutes)."""
+    from trading_os.metrics import NEW_YORK
+
+    start = pd.Timestamp(f"{first} 00:00", tz=NEW_YORK).tz_convert("UTC").to_pydatetime()
+    end_day = min(last + dt.timedelta(days=1), today)
+    end = pd.Timestamp(f"{end_day} 00:00", tz=NEW_YORK).tz_convert("UTC").to_pydatetime()
+    return start, end
+
+
+def estimate_bars30(symbol_days: int, symbols: int) -> dict[str, float]:
+    """Planning figures: every stock-session with a daily bar is taken to have 13 bars (an
+    upper bound; thin stocks miss bars), pages of 10,000 bars, one extra page per batch."""
+    batches_ = math.ceil(symbols / BARS30_BATCH)
+    bars_ = symbol_days * BARS30_PER_DAY
+    requests_ = math.ceil(bars_ / BARS30_PAGE) + batches_ if symbol_days else 0
+    return {"bars": bars_, "requests": requests_, "minutes": requests_ / PER_MINUTE}
+
+
+def build_bars30(
+    client, symbols: list[str], month: str, *, estimate_only: bool = False
+) -> tuple[pd.DataFrame, dict[str, float]]:
+    """(frame, estimate) for one month: 30-minute bars, one request series per symbol batch
+    covering the whole month (pages are full, whatever the number of sessions)."""
+    first, last = month_bounds(month)
+    today = dt.datetime.now(dt.UTC).date()
+    if first >= today:
+        return pd.DataFrame(columns=BARS30_COLUMNS), estimate_bars30(0, 0)
+    if estimate_only:
+        raw = prepare_daily_full(fetch_daily(client, symbols, first, last, "raw"))
+        raw = raw[(raw["volume"] > 0) & (raw["session_date"] < today)]
+        return pd.DataFrame(columns=BARS30_COLUMNS), estimate_bars30(len(raw), len(symbols))
+    start, end = bars30_window(first, last, today)
+    frames = []
+    for chunk in batches(symbols, BARS30_BATCH):
+        bars = client.bars(chunk, "30Min", start, end, adjustment="raw")
+        if len(bars):
+            frames.append(bars30_rows(bars))
+    frames = [f for f in frames if len(f)]
+    if not frames:
+        return pd.DataFrame(columns=BARS30_COLUMNS), estimate_bars30(0, 0)
+    frame = pd.concat(frames, ignore_index=True)
+    frame["symbol"] = frame["symbol"].astype(str).astype("category")
+    frame = frame.sort_values(["symbol", "start"]).reset_index(drop=True)
+    return frame, estimate_bars30(0, 0)
+
+
 # ----------------------------------------------------------------- stage days
 
 
@@ -399,7 +511,9 @@ def write_parquet(frame: pd.DataFrame, path: Path) -> None:
 
 
 def check(folder: Path) -> int:
-    parts = {p: sorted(folder.glob(f"{p}_*.parquet")) for p in ("open5", "orbrank", "orbday")}
+    parts = {
+        p: sorted(folder.glob(f"{p}_*.parquet")) for p in ("open5", "orbrank", "orbday", "bars30")
+    }
     for prefix, files in parts.items():
         rows = sum(len(pd.read_parquet(f, columns=["symbol"])) for f in files)
         status(f"Open minutes {prefix}: {len(files)} files, {rows} rows")
@@ -435,6 +549,11 @@ def _main(argv: list[str] | None = None) -> int:
     o.add_argument("--out", type=Path, required=True)
     o.add_argument("--extra", type=Path, help="text file of extra symbols, one per line")
     o.add_argument("--estimate-only", action="store_true")
+    b = sub.add_parser("bars30", help="build months of 30-minute bars of every stock")
+    b.add_argument("--months", required=True, help="space-separated YYYY-MM list or FIRST..LAST")
+    b.add_argument("--out", type=Path, required=True)
+    b.add_argument("--extra", type=Path, help="text file of extra symbols, one per line")
+    b.add_argument("--estimate-only", action="store_true")
     d = sub.add_parser("days", help="rank one month and fetch full-day bars")
     d.add_argument("--month", required=True)
     d.add_argument("--inputs", type=Path, required=True, help="folder with the open5 files")
@@ -474,6 +593,33 @@ def _main(argv: list[str] | None = None) -> int:
             return 0
         status(f"Open minutes open5 {args.month}: {len(frame)} rows")
         write_parquet(frame, args.out / open5_name(args.month))
+        return 0
+
+    if args.cmd == "bars30":
+        client = _client()
+        if client is None:
+            return 1
+        extra = read_symbols(args.extra)
+        symbols = _universe(client, extra)
+        months = [m for part in args.months.split() for m in month_range(part)]
+        total = {"requests": 0.0, "minutes": 0.0}
+        for month in months:
+            frame, est = build_bars30(client, symbols, month, estimate_only=args.estimate_only)
+            total = {k: total[k] + est[k] for k in total}
+            if args.estimate_only:
+                status(
+                    f"Open minutes bars30 {month}: {len(symbols)} stocks ({len(extra)} extra), "
+                    f"up to {est['bars']:.0f} bars, about {est['requests']:.0f} requests, "
+                    f"{est['minutes']:.0f} minutes"
+                )
+                continue
+            status(f"Open minutes bars30 {month}: {len(frame)} rows")
+            write_parquet(frame, args.out / bars30_name(month))
+        if args.estimate_only:
+            status(
+                f"Open minutes bars30 total {len(months)} months: about "
+                f"{total['requests']:.0f} requests, {total['minutes']:.0f} minutes"
+            )
         return 0
 
     first, last = month_bounds(args.month)
