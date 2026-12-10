@@ -1,4 +1,4 @@
-# Opening-range data for a 5-minute opening-range study (Emil, 2 Dec 2026). Two stages, picked
+# Opening-range data for a 5-minute opening-range study (Emil, 2 Dec 2026). Three stages, picked
 # with "stage"; each makes one file per month and uploads it to the private data repo as an
 # asset of the "open-minutes" release. Months already uploaded are skipped (tick "redo").
 #   open5: for every session and every US common stock (listed or delisted) the first five
@@ -9,6 +9,9 @@
 #          first-five-minute volume against the 14 prior sessions after a filter known before
 #          the open, then fetches full-day 1-minute bars for the top 50 per day ->
 #          orbrank_YYYY-MM.parquet and orbday_YYYY-MM.parquet.
+#   bars30: 30-minute bars (09:30-15:59 ET, SIP, raw) of every stock of the open5 universe ->
+#          bars30_YYYY-MM.parquet. Twelve months to a job (about 150-250 requests a month, so
+#          a job is far under the timeout).
 # "estimate_only" logs the expected requests and runtime without fetching minute bars or
 # uploading. Jobs run one at a time (the free plan allows about 180 requests a minute). Manual
 # runs only. This repo is public: counts only.
@@ -19,15 +22,15 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: "open5 or days"
+        description: "open5, days or bars30"
         type: choice
-        options: [open5, days]
+        options: [open5, days, bars30]
         default: open5
       months:
         description: "FIRST..LAST (YYYY-MM)"
         default: "2016-01..2026-11"
       extra_asset:
-        description: "Optional asset name in the open-minutes release with extra symbols (open5)"
+        description: "Optional asset name in the open-minutes release with extra symbols (open5, bars30)"
         default: ""
       estimate_only:
         description: "Only count requests and runtime"
@@ -172,9 +175,58 @@ jobs:
           gh release upload open-minutes out/*.parquet -R "$REPO" --clobber
           echo "uploaded: $(ls out | wc -l) files"
 
+  bars30:
+    needs: plan
+    if: inputs.stage == 'bars30' && needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+
+      - name: Extra symbols
+        if: inputs.extra_asset != ''
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          EXTRA_ASSET: ${{ inputs.extra_asset }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          mkdir -p extra
+          gh release download open-minutes -R "$REPO" -D extra -p "$EXTRA_ASSET"
+          echo "extra list files: $(ls extra | wc -l)"
+
+      - name: Build
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          MONTHS: ${{ matrix.months }}
+          ESTIMATE_ONLY: ${{ inputs.estimate_only }}
+          EXTRA_ASSET: ${{ inputs.extra_asset }}
+        run: |
+          flags=""
+          [ "$ESTIMATE_ONLY" = "true" ] && flags="$flags --estimate-only"
+          [ -n "$EXTRA_ASSET" ] && flags="$flags --extra extra/$EXTRA_ASSET"
+          uv run --frozen --no-dev python -m trading_os.openminutes bars30 --months "$MONTHS" --out out $flags
+
+      - name: Upload
+        if: inputs.estimate_only != true
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          REPO="${{ github.repository_owner }}/trading-os-data"
+          gh release upload open-minutes out/*.parquet -R "$REPO" --clobber
+          echo "uploaded: $(ls out | wc -l) files"
+
   check:
-    needs: [plan, open5, days]
-    if: always() && needs.plan.result == 'success' && inputs.estimate_only != true
+    needs: [plan, open5, days, bars30]
+    if: always() && needs.plan.result == 'success' && inputs.estimate_only != true && inputs.stage != 'bars30'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
