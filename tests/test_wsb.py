@@ -381,3 +381,129 @@ def test_file_command_round_trip(tmp_path):
         )
         == 1
     )
+
+
+def flair_post(title, flair, post_id="p1", ts=DAY1, score=7, comments=3, **extra):
+    rec = {
+        "subreddit": wsb.SUBREDDIT,
+        "id": post_id,
+        "title": title,
+        "created_utc": ts,
+        "author": "u1",
+        "score": score,
+        "num_comments": comments,
+    }
+    if flair is not None:
+        rec["link_flair_text"] = flair
+    return rec | extra
+
+
+class TestFlair:
+    def agg(self, flairs=wsb.DD_FLAIRS):
+        collector = wsb.FlairCollector(flairs)
+        return wsb.Aggregator(wsb.Extractor(SYMBOLS), collector), collector
+
+    def test_matcher(self):
+        match = wsb.flair_matcher()
+        assert match("DD") and match("dd") and match("Due Diligence") and match(":dd: DD")
+        assert not match("ADD") and not match("Discussion") and not match("")
+        assert wsb.flair_matcher(["yolo"])("YOLO") and not wsb.flair_matcher(["yolo"])("DD")
+        assert not wsb.flair_matcher([])("DD")
+
+    def test_dd_post_row_has_all_fields(self):
+        agg, fl = self.agg()
+        agg.add(
+            "submissions", flair_post("$AAAA and BBB thesis", "DD", "abc", score=42, comments=9)
+        )
+        out = fl.frame()
+        assert list(out.columns) == wsb.FLAIR_COLUMNS
+        cols = ["submission_id", "ticker", "created_utc", "score", "num_comments"]
+        assert out[cols].values.tolist() == [
+            ["abc", "AAAA", DAY1, 42, 9],
+            ["abc", "BBB", DAY1, 42, 9],
+        ]
+        assert set(out["link_flair_text"]) == {"DD"}
+
+    def test_other_flairs_and_missing_flair_are_not_kept(self):
+        agg, fl = self.agg()
+        agg.add("submissions", flair_post("AAAA gains", "Gain", "a"))
+        agg.add("submissions", flair_post("AAAA early dump", None, "b"))
+        agg.add("submissions", flair_post("AAAA null flair", None, "c", link_flair_text=None))
+        agg.add("submissions", flair_post("AAAA due", "Due Diligence", "d"))
+        assert fl.frame()["submission_id"].tolist() == ["d"]
+        assert fl.posts == 1
+
+    def test_dd_post_without_ticker_is_counted_in_summary_only(self):
+        agg, fl = self.agg()
+        agg.add("submissions", flair_post("nothing listed here", "DD"))
+        assert len(fl.frame()) == 0 and fl.posts == 0
+        assert fl.summary().values.tolist() == [["2021-03", "DD", 1]]
+
+    def test_summary_counts_every_flair_value_per_month(self):
+        agg, fl = self.agg()
+        feb = int(dt.datetime(2021, 2, 10, tzinfo=dt.UTC).timestamp())
+        agg.add("submissions", flair_post("x", "Gain"))
+        agg.add("submissions", flair_post("x", "Gain", "p2"))
+        agg.add("submissions", flair_post("x", None, "p3"))
+        agg.add("submissions", flair_post("x", "DD", "p4", ts=feb))
+        assert fl.summary().values.tolist() == [
+            ["2021-02", "DD", 1],
+            ["2021-03", "(none)", 1],
+            ["2021-03", "Gain", 2],
+        ]
+
+    def test_missing_or_bad_score_and_comment_fields(self):
+        agg, fl = self.agg()
+        rec = flair_post("AAAA", "DD", score="x")
+        del rec["num_comments"]
+        agg.add("submissions", rec)
+        assert fl.frame()[["score", "num_comments"]].values.tolist() == [[0, 0]]
+
+    def test_comments_and_the_counts_output_are_unchanged(self):
+        with_flair, fl = self.agg()
+        plain = wsb.Aggregator(wsb.Extractor(SYMBOLS))
+        for a in (with_flair, plain):
+            a.add("submissions", flair_post("AAAA", "DD"))
+            a.add("comments", comment("AAAA"))
+        pd.testing.assert_frame_equal(with_flair.frame(), plain.frame())
+        assert list(plain.frame().columns) == wsb.COLUMNS
+        assert fl.values == {("2021-03", "DD"): 1}
+
+    def test_configurable_flair_list(self):
+        agg, fl = self.agg(["Catalyst"])
+        agg.add("submissions", flair_post("AAAA", "DD", "a"))
+        agg.add("submissions", flair_post("AAAA", "catalyst", "b"))
+        assert fl.frame()["submission_id"].tolist() == ["b"]
+
+    def test_plan_flair_only_needs_counts_part_and_no_flair_part(self):
+        monthly, big = {"2025-01": "bbb"}, ("2005-06", "2024-12", "aaa")
+        existing = {
+            wsb.part_name("2024-11", "submissions"),
+            wsb.part_name("2024-12", "submissions"),
+            wsb.flair_part_name("2024-12"),
+        }
+        items, left = wsb.plan("2024-11..2025-01", existing, monthly, big, flair_only=True)
+        assert [(i["month"], i["kind"], i["flair_only"]) for i in items] == [
+            ("2024-11", "submissions", True)
+        ]
+        assert left == {"uploaded": 1, "no_torrent": 0, "no_counts": 1}
+        redo, _ = wsb.plan("2024-12", existing, monthly, big, flair_only=True, redo=True)
+        assert len(redo) == 1
+        full, _ = wsb.plan("2024-12", set(), monthly, big)
+        assert all(not i["flair_only"] for i in full)
+
+    def test_scan_and_year_merge(self, tmp_path):
+        agg, fl = self.agg()
+        recs = [flair_post("AAAA", "DD", "a"), flair_post("BBB", "Gain", "b")]
+        wsb.scan(agg, "submissions", [lines(*recs)])
+        parts = tmp_path / "parts"
+        wsb.write_parquet(fl.frame(), parts, wsb.flair_part_name("2021-03"))
+        wsb.write_parquet(fl.summary(), parts, wsb.flair_summary_part_name("2021-03"))
+        out = tmp_path / "out"
+        wsb.merge_flair(parts, "2021-03", out, set())
+        year = pd.read_parquet(out / wsb.flair_year_name(2021))
+        assert year["submission_id"].tolist() == ["a"]
+        summ = pd.read_parquet(out / wsb.flair_summary_year_name(2021))
+        assert summ["submissions"].sum() == 2
+        wsb.merge_flair(parts, "2021-03..2021-04", tmp_path / "none", set())
+        assert not (tmp_path / "none").exists()  # April's parts are missing
