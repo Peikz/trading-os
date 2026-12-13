@@ -13,6 +13,12 @@ ticker, date, comments, submissions, comment_authors, submission_authors, commen
 submission_score. Distinct authors are kept per kind because one author set cannot be added
 across files without keeping user names.
 
+A second output comes out of the same pass over a submissions file: the submissions whose
+link_flair_text is a DD flair (default "DD" / "Due Diligence", case-insensitive, whole words),
+one row per (submission, ticker) with the id, created_utc, score, num_comments and the flair,
+plus a per-month count of every flair value that appears. Old dumps may lack link_flair_text:
+that counts as no flair.
+
 This repo is public: logs print counts only, and nothing runs through a model.
 """
 
@@ -62,6 +68,18 @@ COLUMNS = [
     "submission_score",
 ]
 SUMMED = COLUMNS[2:]
+
+DD_FLAIRS = ("dd", "due diligence")  # default flair list (case-insensitive, whole words)
+NO_FLAIR = "(none)"
+FLAIR_COLUMNS = [
+    "submission_id",
+    "ticker",
+    "created_utc",
+    "score",
+    "num_comments",
+    "link_flair_text",
+]
+FLAIR_SUMMARY_COLUMNS = ["month", "flair", "submissions"]
 
 # Assumed rates for the estimate (not measured): torrent download and zstd + line scan, in
 # megabytes of compressed file per second, and the number of jobs the workflow runs at once.
@@ -154,11 +172,60 @@ def record_text(kind: str, rec: dict) -> str:
     return "\n".join(p for p in parts if isinstance(p, str) and p not in REMOVED)
 
 
+def flair_matcher(flairs: Iterable[str] = DD_FLAIRS):
+    """A function flair text -> bool: True when any listed flair appears as whole words in the
+    text, ignoring case (so ":dd: DD" and "Due Diligence" match, "ADD" does not)."""
+    words = [re.escape(f.strip().lower()) for f in flairs if f.strip()]
+    if not words:
+        return lambda text: False
+    pattern = re.compile(r"(?<![a-z0-9])(?:" + "|".join(words) + r")(?![a-z0-9])")
+    return lambda text: bool(pattern.search(text.lower()))
+
+
+def int_or_zero(value) -> int:
+    return int(value) if isinstance(value, int | float) and not isinstance(value, bool) else 0
+
+
+class FlairCollector:
+    """DD-flair submissions (one row per submission and ticker) and, per UTC month, how many
+    submissions carried each flair value. Names and text are never kept."""
+
+    def __init__(self, flairs: Iterable[str] = DD_FLAIRS) -> None:
+        self.is_dd = flair_matcher(flairs)
+        self.rows: list[tuple] = []
+        self.values: dict[tuple[str, str], int] = {}
+        self.posts = 0  # DD-flair submissions with at least one ticker
+
+    def add(self, rec: dict, created: int, tickers: set[str]) -> None:
+        flair = rec.get("link_flair_text")
+        flair = flair.strip() if isinstance(flair, str) else ""
+        month = dt.datetime.fromtimestamp(created, dt.UTC).strftime("%Y-%m")
+        key = (month, flair or NO_FLAIR)
+        self.values[key] = self.values.get(key, 0) + 1
+        if not flair or not self.is_dd(flair) or not tickers:
+            return
+        post_id = rec.get("id")
+        post_id = post_id if isinstance(post_id, str) else ""
+        score, comments = int_or_zero(rec.get("score")), int_or_zero(rec.get("num_comments"))
+        self.posts += 1
+        for ticker in sorted(tickers):
+            self.rows.append((post_id, ticker, created, score, comments, flair))
+
+    def frame(self) -> pd.DataFrame:
+        out = pd.DataFrame(self.rows, columns=FLAIR_COLUMNS)
+        return out.sort_values(["created_utc", "submission_id", "ticker"], ignore_index=True)
+
+    def summary(self) -> pd.DataFrame:
+        rows = [(m, f, n) for (m, f), n in sorted(self.values.items())]
+        return pd.DataFrame(rows, columns=FLAIR_SUMMARY_COLUMNS)
+
+
 class Aggregator:
     """Counts per (ticker, UTC day). Author names are interned to integers and never output."""
 
-    def __init__(self, extractor: Extractor) -> None:
+    def __init__(self, extractor: Extractor, flair: FlairCollector | None = None) -> None:
         self.extractor = extractor
+        self.flair = flair
         self.cells: dict[tuple[str, int], list] = {}
         self._authors: dict[str, int] = {}
         self.records = {"comments": 0, "submissions": 0}
@@ -168,10 +235,13 @@ class Aggregator:
         """Add one comment or submission record (a parsed dump line)."""
         self.records[kind] += 1
         try:
-            day = int(rec["created_utc"]) // DAY_SECONDS
+            created = int(rec["created_utc"])
         except (KeyError, TypeError, ValueError):
             return
+        day = created // DAY_SECONDS
         tickers = self.extractor.tickers(record_text(kind, rec))
+        if kind == "submissions" and self.flair is not None:
+            self.flair.add(rec, created, tickers)
         if not tickers:
             return
         slot = 0 if kind == "comments" else 1
@@ -373,6 +443,22 @@ def year_name(year: int | str) -> str:
     return f"wsb_counts_{year}.parquet"
 
 
+def flair_part_name(month: str) -> str:
+    return f"wsb_flair_part_{month}.parquet"
+
+
+def flair_summary_part_name(month: str) -> str:
+    return f"wsb_flair_summary_part_{month}.parquet"
+
+
+def flair_year_name(year: int | str) -> str:
+    return f"wsb_flair_{year}.parquet"
+
+
+def flair_summary_year_name(year: int | str) -> str:
+    return f"wsb_flair_summary_{year}.parquet"
+
+
 def plan(
     spec: str,
     existing: set[str],
@@ -380,11 +466,35 @@ def plan(
     big,
     *,
     redo: bool = False,
+    flair_only: bool = False,
 ) -> tuple[list[dict], dict[str, int]]:
-    """Matrix items {month, kind, infohash, name} still to build, and counts of what was
-    left out. A part already uploaded is skipped unless `redo`."""
+    """Matrix items {month, kind, infohash, name, flair_only} still to build, and counts of
+    what was left out. A part already uploaded is skipped unless `redo`. With `flair_only`
+    only the submissions files of months whose counts part exists but whose flair part does
+    not are planned (they are read again for the flair output alone)."""
     items: list[dict] = []
     left = {"uploaded": 0, "no_torrent": 0}
+    if flair_only:
+        for month in month_range(spec):
+            infohash = torrent_for(month, monthly, big)
+            if infohash is None:
+                left["no_torrent"] += 1
+            elif part_name(month, "submissions") not in existing:
+                left["no_counts"] = left.get("no_counts", 0) + 1
+            elif flair_part_name(month) in existing and not redo:
+                left["uploaded"] += 1
+            else:
+                name = part_name(month, "submissions")
+                items.append(
+                    {
+                        "month": month,
+                        "kind": "submissions",
+                        "infohash": infohash,
+                        "name": name,
+                        "flair_only": True,
+                    }
+                )
+        return items, left
     for month in month_range(spec):
         for kind in KINDS:
             name = part_name(month, kind)
@@ -394,7 +504,15 @@ def plan(
             elif name in existing and not redo:
                 left["uploaded"] += 1
             else:
-                items.append({"month": month, "kind": kind, "infohash": infohash, "name": name})
+                items.append(
+                    {
+                        "month": month,
+                        "kind": kind,
+                        "infohash": infohash,
+                        "name": name,
+                        "flair_only": False,
+                    }
+                )
     return items, left
 
 
@@ -477,13 +595,33 @@ def download_file(infohash: str, name: str, dest: Path, session: requests.Sessio
     return found[0]
 
 
-def build(month: str, kind: str, infohash: str, symbols: Path, out: Path, work: Path) -> int:
-    """Build one part file (one month, one kind). Never writes an empty or partial file."""
+def write_parquet(frame: pd.DataFrame, out: Path, name: str) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    tmp = out / (name + ".tmp")
+    frame.to_parquet(tmp, **PARQUET_OPTIONS)
+    tmp.replace(out / name)
+
+
+def build(
+    month: str,
+    kind: str,
+    infohash: str,
+    symbols: Path,
+    out: Path,
+    work: Path,
+    *,
+    flairs: Iterable[str] = DD_FLAIRS,
+    flair_only: bool = False,
+) -> int:
+    """Build one part file (one month, one kind). A submissions file also yields the DD-flair
+    posts and the flair value counts of the month. With `flair_only` the counts part is not
+    written. Never writes an empty or partial file."""
     extractor = Extractor(load_symbols(symbols))
     status(f"WSB {month} {kind}: {len(extractor.symbols)} symbols")
     name = f"{PREFIX[kind]}_{month}.zst"
     path = download_file(infohash, name, work, http_session())
-    agg = Aggregator(extractor)
+    collector = FlairCollector(flairs) if kind == "submissions" else None
+    agg = Aggregator(extractor, collector)
     try:
         matched = scan(agg, kind, read_chunks(path))
     finally:
@@ -495,10 +633,17 @@ def build(month: str, kind: str, infohash: str, symbols: Path, out: Path, work: 
     )
     if matched == 0:
         return 1  # the dump holds the subreddit every month from 2012: a zero means a bad read
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = out / (part_name(month, kind) + ".tmp")
-    frame.to_parquet(tmp, **PARQUET_OPTIONS)
-    tmp.replace(out / part_name(month, kind))
+    if collector is not None:
+        summary = collector.summary()
+        named = int((summary["flair"] != NO_FLAIR).sum()) if len(summary) else 0
+        status(
+            f"WSB {month} flair: {collector.posts} DD-flair posts with a ticker, "
+            f"{len(collector.rows)} rows, {len(summary)} flair values ({named} named)"
+        )
+        write_parquet(collector.frame(), out, flair_part_name(month))
+        write_parquet(summary, out, flair_summary_part_name(month))
+    if not flair_only:
+        write_parquet(frame, out, part_name(month, kind))
     return 0
 
 
@@ -526,7 +671,40 @@ def merge(folder: Path, spec: str, out: Path, existing: set[str], *, redo: bool 
         frame.to_parquet(out / year_name(year), **PARQUET_OPTIONS)
         status(f"WSB {year}: {len(wanted)} parts, {len(frame)} rows")
         written += 1
+    merge_flair(folder, spec, out, existing, redo=redo)
     return 0
+
+
+def merge_flair(
+    folder: Path, spec: str, out: Path, existing: set[str], *, redo: bool = False
+) -> None:
+    """wsb_flair_YYYY.parquet (+ wsb_flair_summary_YYYY.parquet) per year whose months all have
+    their flair parts. A year already uploaded is rebuilt only with `redo`."""
+    months = month_range(spec)
+    for year in sorted({m[:4] for m in months}):
+        year_months = [m for m in months if m[:4] == year]
+        names = [(flair_part_name(m), flair_summary_part_name(m)) for m in year_months]
+        missing = [n for pair in names for n in pair if not (folder / n).exists()]
+        if missing:
+            status(f"WSB flair {year}: {len(missing)} parts missing, no year file")
+            continue
+        if flair_year_name(year) in existing and not redo:
+            status(f"WSB flair {year}: year file already uploaded, skipped")
+            continue
+        posts = [pd.read_parquet(folder / a) for a, _ in names]
+        posts = [p for p in posts if len(p)]
+        if posts:
+            frame = pd.concat(posts, ignore_index=True).sort_values(
+                ["created_utc", "submission_id", "ticker"], ignore_index=True
+            )
+        else:
+            frame = pd.DataFrame(columns=FLAIR_COLUMNS)
+        summary = pd.concat([pd.read_parquet(folder / b) for _, b in names], ignore_index=True)
+        summary = summary.groupby(["month", "flair"], as_index=False)["submissions"].sum()
+        out.mkdir(parents=True, exist_ok=True)
+        frame.to_parquet(out / flair_year_name(year), **PARQUET_OPTIONS)
+        summary.to_parquet(out / flair_summary_year_name(year), **PARQUET_OPTIONS)
+        status(f"WSB flair {year}: {len(frame)} rows, {len(summary)} flair-month values")
 
 
 def symbols_from_sources(universe_dir: Path | None) -> list[str]:
@@ -556,7 +734,11 @@ def check(folder: Path) -> int:
     files = sorted(folder.glob("wsb_counts_*.parquet"))
     rows = sum(len(pd.read_parquet(f, columns=["ticker"])) for f in files)
     status(f"WSB: {len(files)} year files, {rows} rows")
-    return 0 if files else 1
+    flair = sorted(folder.glob("wsb_flair_[0-9]*.parquet"))
+    if flair:
+        flair_rows = sum(len(pd.read_parquet(f, columns=["ticker"])) for f in flair)
+        status(f"WSB flair: {len(flair)} year files, {flair_rows} rows")
+    return 0 if files or flair else 1
 
 
 def note(message: str) -> None:
@@ -573,6 +755,7 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--redo", action="store_true")
     p.add_argument("--max-gb", type=float, default=55.0, help="skip files larger than this")
     p.add_argument("--limit", type=int, default=MATRIX_LIMIT, help="most jobs in one run")
+    p.add_argument("--flair-only", action="store_true", help="only the DD-flair output")
     p.add_argument("--estimate-only", action="store_true", help="log sizes and runtime, no matrix")
     b = sub.add_parser("build", help="download one monthly file and count it")
     b.add_argument("--month", required=True)
@@ -581,11 +764,15 @@ def _main(argv: list[str] | None = None) -> int:
     b.add_argument("--symbols", type=Path, required=True)
     b.add_argument("--out", type=Path, required=True)
     b.add_argument("--work", type=Path, required=True, help="scratch folder, deleted afterwards")
+    b.add_argument("--flair-only", action="store_true", help="skip the counts part")
+    b.add_argument("--flairs", default=",".join(DD_FLAIRS), help="comma-separated flair words")
     f = sub.add_parser("file", help="count a local dump file (.zst or plain ndjson)")
     f.add_argument("path", type=Path)
     f.add_argument("--kind", required=True, choices=KINDS)
     f.add_argument("--symbols", type=Path, required=True)
     f.add_argument("--out", type=Path, required=True, help="parquet file to write")
+    f.add_argument("--flair-out", type=Path, help="submissions only: DD-flair posts parquet")
+    f.add_argument("--flairs", default=",".join(DD_FLAIRS), help="comma-separated flair words")
     m = sub.add_parser("merge", help="combine part files into one file per year")
     m.add_argument("folder", type=Path)
     m.add_argument("--months", required=True)
@@ -605,7 +792,9 @@ def _main(argv: list[str] | None = None) -> int:
         resp = session.get(DATABASE_URL, timeout=120)
         resp.raise_for_status()
         monthly, big = parse_database(resp.text)
-        items, left = plan(args.months, have, monthly, big, redo=args.redo)
+        items, left = plan(
+            args.months, have, monthly, big, redo=args.redo, flair_only=args.flair_only
+        )
         sizes = item_sizes(items, session)
         too_big = sum(size > args.max_gb * 1e9 for size in sizes)
         kept = [(i, z) for i, z in zip(items, sizes, strict=True) if z <= args.max_gb * 1e9]
@@ -630,13 +819,30 @@ def _main(argv: list[str] | None = None) -> int:
         print(json.dumps(matrix))
         return 0
     if args.cmd == "build":
-        return build(args.month, args.kind, args.infohash, args.symbols, args.out, args.work)
+        return build(
+            args.month,
+            args.kind,
+            args.infohash,
+            args.symbols,
+            args.out,
+            args.work,
+            flairs=args.flairs.split(","),
+            flair_only=args.flair_only,
+        )
     if args.cmd == "file":
-        agg = Aggregator(Extractor(load_symbols(args.symbols)))
+        collector = (
+            FlairCollector(args.flairs.split(","))
+            if args.flair_out and args.kind == "submissions"
+            else None
+        )
+        agg = Aggregator(Extractor(load_symbols(args.symbols)), collector)
         matched = scan(agg, args.kind, read_chunks(args.path))
         frame = agg.frame()
         args.out.parent.mkdir(parents=True, exist_ok=True)
         frame.to_parquet(args.out, **PARQUET_OPTIONS)
+        if collector is not None:
+            collector.frame().to_parquet(args.flair_out, **PARQUET_OPTIONS)
+            status(f"WSB file flair: {len(collector.rows)} rows")
         status(f"WSB file: {matched} records, {agg.mentions} mentions, {len(frame)} rows")
         return 0 if matched else 1
     if args.cmd == "merge":
