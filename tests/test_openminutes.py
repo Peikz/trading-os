@@ -236,3 +236,76 @@ def test_short_history_days_counted():
     assert om.short_history_days(frame, days[0], days[15]) == 14
     assert om.short_history_days(frame, days[14], days[15]) == 0
     assert om.short_history_days(frame.iloc[0:0], days[0], days[15]) == 0
+
+
+def test_bars30_names_and_plan_groups_months():
+    assert om.bars30_name("2024-03") == "bars30_2024-03.parquet"
+    have = ["bars30_2024-02.parquet", "open5_2024-01.parquet"]
+    items = om.plan("bars30", "2024-01..2024-05", have, per_job=2)
+    assert [i["months"] for i in items] == ["2024-01 2024-03", "2024-04 2024-05"]
+    assert items[0]["month"] == "2024-01" and items[0]["name"] == "bars30_2024-01.parquet"
+    redo = om.plan("bars30", "2024-01..2024-03", have, redo=True, per_job=12)
+    assert [i["months"] for i in redo] == ["2024-01 2024-02 2024-03"]
+    assert om.plan("bars30", "2024-02", have) == []
+    # A job of twelve months stays well under the 330-minute timeout (planning figures).
+    assert om.BARS30_MONTHS_PER_JOB * 250 / om.PER_MINUTE < 330 / 3
+
+
+def bars30_input():
+    # 14:00 UTC = 09:00 ET (pre-market), 14:30 = 09:30, 20:30 = 15:30, 21:00 = 16:00 (after).
+    stamps = ["14:00", "14:30", "15:00", "20:30", "21:00"]
+    rows = [("BBB", f"2024-01-02 {t}:00", 10.5, 11.0, 10.0, 10.75, 1_000, 7, 10.6) for t in stamps]
+    rows += [("AAA", "2024-01-02 14:30:00", 1.5, 2.0, 1.0, 1.75, 3_000_000_000, 9, 1.6)]
+    rows += [("AAA", "2024-01-02 14:30:00", 1.5, 2.0, 1.0, 1.75, 3_000_000_000, 9, 1.6)]  # repeat
+    return minute_bars(rows)
+
+
+def test_bars30_rows_regular_session_only_and_dtypes():
+    out = om.bars30_rows(bars30_input())
+    assert list(out.columns) == om.BARS30_COLUMNS
+    assert out["symbol"].tolist() == ["AAA", "BBB", "BBB", "BBB"]  # sorted, repeat dropped
+    assert out["start"].dt.strftime("%H:%M").tolist() == ["09:30", "09:30", "10:00", "15:30"]
+    assert out["day"].nunique() == 1 and out["day"].iloc[0] == D(2024, 1, 2)
+    assert str(out["symbol"].dtype) == "category"
+    for col in ("o", "h", "l", "c", "vwap"):
+        assert str(out[col].dtype) == "float32"
+    assert str(out["v"].dtype) == "int64" and out["v"].iloc[0] == 3_000_000_000
+    assert str(out["trade_count"].dtype) == "int32" and out["trade_count"].iloc[1] == 7
+    assert out["vwap"].iloc[1] == 10.6 or abs(out["vwap"].iloc[1] - 10.6) < 1e-5
+    assert om.bars30_rows(minute_bars([])).empty
+
+
+def test_bars30_window_and_estimate():
+    start, end = om.bars30_window(D(2024, 1, 1), D(2024, 1, 31), D(2030, 1, 1))
+    assert start.isoformat() == "2024-01-01T05:00:00+00:00"
+    assert end.isoformat() == "2024-02-01T05:00:00+00:00"
+    _, capped = om.bars30_window(D(2024, 1, 1), D(2024, 1, 31), D(2024, 1, 10))
+    assert capped.isoformat() == "2024-01-10T05:00:00+00:00"  # never reaches today
+    est = om.estimate_bars30(10_000, 450)
+    assert est["bars"] == 130_000
+    assert est["requests"] == 13 + 3
+    assert est["minutes"] == est["requests"] / om.PER_MINUTE
+    assert om.estimate_bars30(0, 450)["requests"] == 0
+
+
+class Fake30Client:
+    def __init__(self):
+        self.calls = []
+
+    def bars(self, symbols, timeframe, start, end, adjustment="all"):
+        self.calls.append((list(symbols), timeframe, adjustment))
+        return minute_bars(
+            [(s, "2024-01-02 14:30:00", 1, 1, 1, 1, 10, 1, 1.0) for s in symbols]
+            + [(s, "2024-01-02 21:00:00", 1, 1, 1, 1, 10, 1, 1.0) for s in symbols]
+        )
+
+
+def test_build_bars30_batches_and_filters():
+    client = Fake30Client()
+    symbols = [f"S{k:03d}" for k in range(450)]
+    frame, _ = om.build_bars30(client, symbols, "2024-01")
+    assert len(client.calls) == 3  # 200 + 200 + 50
+    assert all(c[1] == "30Min" and c[2] == "raw" for c in client.calls)
+    assert len(frame) == 450  # after-hours bars dropped
+    assert list(frame.columns) == om.BARS30_COLUMNS
+    assert str(frame["symbol"].dtype) == "category"
