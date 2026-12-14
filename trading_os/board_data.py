@@ -15,7 +15,7 @@ from typing import Any
 
 import pandas as pd
 
-from trading_os import breadth, funds13f, heat, ibd, notify, volume_build
+from trading_os import breadth, funds13f, heat, ibd, notify, sales_note, volume_build
 
 BAR_COLUMNS = ["session_date", "open", "high", "low", "close", "volume"]
 
@@ -126,6 +126,9 @@ def tags(row: Mapping[str, Any]) -> list[str]:
     funds = funds13f.card_tag(row)
     if funds:
         out.append(funds)
+    sales = sales_note.card_tag(row)
+    if sales:
+        out.append(sales)
     small = row.get("float_tag")  # float under $300M (`float_size`, Emil 12 Nov 2026)
     if isinstance(small, str) and small:
         out.append(small)
