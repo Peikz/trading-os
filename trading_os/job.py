@@ -216,6 +216,7 @@ def run(slot: str, label: str, args: argparse.Namespace) -> int:
     results = _with_grades(results, args.data_dir, cfg, session, slot, extras, df)
     results = _with_short_interest(results, args.data_dir, cfg, session)
     results = _with_float(results)
+    results = _with_sales_note(results)
     results = _with_heat_tags(results, args.data_dir, session)
     ibd_info = _ibd_state(args.data_dir, session, slot, extras)
     results = _with_ibd(results, ibd_info)
@@ -541,6 +542,21 @@ def _with_float(results: dict) -> dict:
         return out
     except Exception as exc:  # noqa: BLE001
         status(f"Float: FAILED ({type(exc).__name__}), left out")
+        return results
+
+
+def _with_sales_note(results: dict) -> dict:
+    """The sales-growth note columns on the EP hits (`sales_note`, holdout H7). Facts only: a
+    problem leaves the columns out."""
+    from trading_os import sales_note
+
+    try:
+        out = sales_note.attach(results)
+        n = sum(int(h["magna_p1"].sum()) for h in out.values() if "magna_p1" in h)
+        status(f"Sales note: {n} hits")
+        return out
+    except Exception as exc:  # noqa: BLE001
+        status(f"Sales note: FAILED ({type(exc).__name__}), left out")
         return results
 
 

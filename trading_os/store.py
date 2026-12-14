@@ -176,6 +176,10 @@ AUDIT_COLUMNS = [
     "float_usd",
     "float_band",
     "float_tag",
+    # Sales-growth note, holdout H7 (`sales_note`): TradingView y/y of the last two quarters
+    "rev_yoy_q0",
+    "rev_yoy_q1",
+    "magna_p1",
 ]
 _PHASE2_FLOAT = ["pivot", "order_stop", "risk_adr", "base_len"]
 _PHASE2_BOOL = ["b1", "b2", "b3", "b4", "b5"]
