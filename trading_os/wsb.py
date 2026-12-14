@@ -426,6 +426,18 @@ def parse_database(xml_text: str) -> tuple[dict[str, str], tuple[str, str, str] 
     return monthly, big
 
 
+def all_months_torrents(xml_text: str) -> list[tuple[str, str, str]]:
+    """Every all-months torrent (first, last, infohash), the latest last month first. Fallbacks
+    when a torrent's file is gone from the site (14 Dec 2026: the 2005-12 to 2025-12 one 404s)."""
+    found = []
+    for item in ET.fromstring(xml_text).iter("item"):
+        title = (item.findtext("title") or "").strip()
+        infohash = (item.findtext("infohash") or "").strip().lower()
+        if infohash and (m := ALL_TITLE.match(title)):
+            found.append((m.group(1), m.group(2), infohash))
+    return sorted(found, key=lambda t: (t[1], t[0]), reverse=True)
+
+
 def torrent_for(month: str, monthly: dict[str, str], big) -> str | None:
     """Infohash holding `month`: its own monthly torrent, else the all-months torrent."""
     if month in monthly:
@@ -522,27 +534,60 @@ def http_session() -> requests.Session:
     return session
 
 
+class TorrentMissing(RuntimeError):
+    """The site has no .torrent file for this infohash (HTTP 404)."""
+
+
 def fetch_torrent(session: requests.Session, infohash: str) -> bytes:
     for attempt in range(1, 4):
         resp = session.get(TORRENT_URL.format(infohash), timeout=120)
         if resp.status_code == 200 and resp.content[:1] == b"d":
             return resp.content
+        if resp.status_code == 404:
+            raise TorrentMissing("torrent file not available (HTTP 404)")
         if attempt == 3:
             break
     raise RuntimeError(f"torrent file not available (HTTP {resp.status_code})")
 
 
-def item_sizes(items: list[dict], session: requests.Session) -> list[int]:
-    """Compressed size of each item's file, from the .torrent files (one fetch per torrent)."""
-    cache: dict[str, list[tuple[str, int]]] = {}
+def item_sizes(
+    items: list[dict],
+    session: requests.Session,
+    fallbacks: list[tuple[str, str, str]] = (),
+) -> list[int]:
+    """Compressed size of each item's file, from the .torrent files (one fetch per torrent).
+    If an item's torrent is gone (404) or lacks the file, the first all-months torrent in
+    `fallbacks` that covers the month and holds the file is used, and the item's infohash is
+    changed to it (so the build job downloads from that one)."""
+    cache: dict[str, list[tuple[str, int]] | None] = {}
+
+    def files_of(infohash: str) -> list[tuple[str, int]] | None:
+        if infohash not in cache:
+            try:
+                cache[infohash] = torrent_files(fetch_torrent(session, infohash))
+            except TorrentMissing:
+                cache[infohash] = None
+        return cache[infohash]
+
     sizes = []
     for item in items:
-        files = cache.get(item["infohash"])
-        if files is None:
-            files = cache[item["infohash"]] = torrent_files(
-                fetch_torrent(session, item["infohash"])
-            )
-        sizes.append(find_file(files, f"{PREFIX[item['kind']]}_{item['month']}.zst")[1])
+        name = f"{PREFIX[item['kind']]}_{item['month']}.zst"
+        candidates = [item["infohash"]] + [
+            h for first, last, h in fallbacks if first <= item["month"] <= last
+        ]
+        for infohash in dict.fromkeys(candidates):
+            files = files_of(infohash)
+            if files is None:
+                continue
+            try:
+                size = find_file(files, name)[1]
+            except KeyError:
+                continue
+            item["infohash"] = infohash
+            sizes.append(size)
+            break
+        else:
+            raise TorrentMissing(f"no available torrent holds {name}")
     return sizes
 
 
@@ -795,7 +840,7 @@ def _main(argv: list[str] | None = None) -> int:
         items, left = plan(
             args.months, have, monthly, big, redo=args.redo, flair_only=args.flair_only
         )
-        sizes = item_sizes(items, session)
+        sizes = item_sizes(items, session, all_months_torrents(resp.text))
         too_big = sum(size > args.max_gb * 1e9 for size in sizes)
         kept = [(i, z) for i, z in zip(items, sizes, strict=True) if z <= args.max_gb * 1e9]
         items = [i for i, _ in kept]
