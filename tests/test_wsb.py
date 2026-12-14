@@ -507,3 +507,50 @@ class TestFlair:
         assert summ["submissions"].sum() == 2
         wsb.merge_flair(parts, "2021-03..2021-04", tmp_path / "none", set())
         assert not (tmp_path / "none").exists()  # April's parts are missing
+
+
+class TestTorrentFallback:
+    xml = """<rss><channel>
+    <item><title>Reddit comments/submissions 2005-12 to 2025-12</title>
+    <infohash>NEW</infohash></item>
+    <item><title>Reddit comments/submissions 2005-06 to 2024-12</title>
+    <infohash>old</infohash></item>
+    <item><title>Reddit comments/submissions 2025-01</title><infohash>m25</infohash></item>
+    </channel></rss>"""
+
+    def test_all_months_listing(self):
+        assert wsb.all_months_torrents(self.xml) == [
+            ("2005-12", "2025-12", "new"),
+            ("2005-06", "2024-12", "old"),
+        ]
+
+    def run(self, monkeypatch, items, have):
+        """`have` = {infohash: [file names]}; any other infohash is a 404."""
+
+        def fake_fetch(session, infohash):
+            if infohash not in have:
+                raise wsb.TorrentMissing("gone")
+            return infohash
+
+        monkeypatch.setattr(wsb, "fetch_torrent", fake_fetch)
+        monkeypatch.setattr(wsb, "torrent_files", lambda h: [(f"x/{n}", 7) for n in have[h]])
+        return wsb.item_sizes(items, None, wsb.all_months_torrents(self.xml))
+
+    def test_missing_torrent_falls_back(self, monkeypatch):
+        items = [
+            {"month": "2016-05", "kind": "comments", "infohash": "new"},
+            {"month": "2025-01", "kind": "submissions", "infohash": "m25"},
+        ]
+        sizes = self.run(monkeypatch, items, {"old": ["RC_2016-05.zst"], "m25": ["RS_2025-01.zst"]})
+        assert sizes == [7, 7]
+        assert [i["infohash"] for i in items] == ["old", "m25"]
+
+    def test_file_not_in_torrent_falls_back(self, monkeypatch):
+        items = [{"month": "2016-05", "kind": "comments", "infohash": "new"}]
+        self.run(monkeypatch, items, {"new": ["RC_2016-04.zst"], "old": ["RC_2016-05.zst"]})
+        assert items[0]["infohash"] == "old"
+
+    def test_no_cover_raises(self, monkeypatch):
+        items = [{"month": "2025-06", "kind": "comments", "infohash": "new"}]
+        with pytest.raises(wsb.TorrentMissing):
+            self.run(monkeypatch, items, {"old": ["RC_2016-05.zst"]})
