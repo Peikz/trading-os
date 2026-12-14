@@ -79,8 +79,18 @@ jobs:
         if: failure()
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           jq -n --arg topic "$NTFY_TOPIC" --arg click "$RUN_URL" \
             '{topic: $topic, title: "Trading OS · Options volume failed", message: "Options volume job failed. Tap to open the Actions run.", tags: ["warning"], priority: 4, click: $click}' \
-            | curl -sS -o /dev/null -w "Failure push: HTTP %{http_code}\n" -H "Content-Type: application/json" -d @- https://ntfy.sh/
+            | curl -sS -o /dev/null -w "Failure push: HTTP %{http_code}\n" -H "Content-Type: application/json" -d @- https://ntfy.sh/ || echo "Failure push: failed"
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            jq -n --arg chat "$TELEGRAM_CHAT_ID" --arg url "$RUN_URL" \
+              '{chat_id: $chat, text: ("Trading OS · Options volume failed\n\nOptions volume job failed. Tap to open the Actions run.\n\n" + $url), link_preview_options: {is_disabled: true}}' \
+              | curl -sS -o /dev/null -w "Telegram: HTTP %{http_code}\n" --max-time 15 -H "Content-Type: application/json" -d @- \
+                "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" || echo "Telegram: failed"
+          else
+            echo "Telegram: not set up"
+          fi

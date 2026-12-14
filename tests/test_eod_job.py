@@ -500,3 +500,34 @@ def test_intraday_pivot_alert_uses_the_latest_eod_levels(tmp_path, capsys, sent,
     [run_dir] = (tmp_path / "data" / "manual").iterdir()
     row = pd.read_parquet(run_dir / "candidates.parquet").query("scan == 'pivot_watch'").iloc[0]
     assert row["pivot_from_session"] == "2026-10-01" and bool(row["pivot_crossed"])
+
+
+def test_ntfy_down_but_telegram_sent_does_not_fail_the_run(tmp_path, capsys, sent, monkeypatch):
+    def down(server, topic, msg):
+        raise job.requests.ConnectionError("ntfy down")
+
+    delivered = []
+    monkeypatch.setattr(job.notify, "send", down)
+    monkeypatch.setattr(job.notify, "push_telegram", lambda msg: delivered.append(msg) or True)
+    monkeypatch.setattr(job, "NTFY_RETRY_WAIT_S", 0)
+    assert run_eod(["--data-dir", str(tmp_path), "--force"]) == 0
+    out, _ = capsys.readouterr()
+    assert "Push: FAILED (ConnectionError), saving data anyway" in out
+    assert len(delivered) == 1 and delivered[0].telegram_body
+    [run_dir] = (tmp_path / "data" / "manual").iterdir()
+    candidates = pd.read_parquet(run_dir / "candidates.parquet")
+    assert candidates["pushed"].tolist() == [True]
+
+
+def test_telegram_failing_never_fails_the_run(tmp_path, capsys, sent, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:fake")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+
+    def post(url, **kwargs):
+        raise job.requests.ConnectionError("telegram down")
+
+    monkeypatch.setattr(job.notify.requests, "post", post)
+    assert run_eod(["--data-dir", str(tmp_path), "--force"]) == 0
+    out, _ = capsys.readouterr()
+    assert "Telegram: failed (ConnectionError)" in out
+    assert len(sent) == 1  # ntfy still got its message

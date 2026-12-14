@@ -1,6 +1,8 @@
-"""ntfy.sh notifications (SPEC §8): one message per job, never one per ticker.
+"""ntfy.sh and Telegram notifications (SPEC §8): one message per job, never one per ticker.
 
-The topic is a secret. Messages go straight to ntfy and are never printed to logs.
+The topic, the bot token and the chat id are secrets. Messages go straight to ntfy and
+Telegram and are never printed to logs. Telegram is the second channel since 14 Dec 2026
+(Emil: ntfy pushes went missing on the way through Apple's relay on 28 Oct, 16 Nov, 14 Dec).
 
 Laid out for a phone: the title carries the counts, the market lines come first, then one
 section per scan with a short block per stock (the alert, entry and size, then the facts
@@ -12,8 +14,9 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.parse
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +26,7 @@ import requests
 from trading_os import clock, context
 from trading_os.breadth import LIGHT_ICONS
 from trading_os.config import Config
+from trading_os.logsafe import status
 from trading_os.store import RunContext
 
 SLOT_LABELS = {
@@ -230,6 +234,10 @@ NTFY_LIMIT = 3900  # ntfy turns longer messages into attachments (4096 bytes)
 PAYLOAD_LIMIT = 3600
 RELAY_OVERHEAD = 500  # ntfy's id, time, topic, event, priority, tags and Apple's own keys
 APNS_BUDGET = (PAYLOAD_LIMIT - RELAY_OVERHEAD) // 2  # title + text, before the tap link
+# Telegram takes 4,096 characters a message and keeps its own history, so its text gets a
+# budget of its own (title, text and tap link together) and the "… N more" cut rarely happens.
+TELEGRAM_LIMIT = 3800
+TELEGRAM_MAX = 4096  # the Bot API's hard cap; longer messages are refused
 
 
 def payload_size(title: str, body: str, click: str | None = None) -> int:
@@ -244,6 +252,7 @@ class Message:
     title: str
     body: str
     click: str | None = None  # opened when the notification is tapped
+    telegram_body: str | None = None  # the longer text for Telegram; None: the same as body
 
 
 @dataclass(frozen=True)
@@ -797,7 +806,9 @@ def build_message(
     while payload_size(title, body, click) > PAYLOAD_LIMIT and limit > 400:
         limit -= 100  # escaped newlines and quotes made it bigger than the plain text
         body = fit(lines, limit, more)
-    return Message(title=title, body=body, click=click)
+    room = TELEGRAM_LIMIT - telegram_size(title) - telegram_size(click or "") - 4
+    telegram_body = fit(lines, room, more, size=telegram_size) or "No pushing scans ran."
+    return Message(title=title, body=body, click=click, telegram_body=telegram_body)
 
 
 def dashboard_url(session, slot: str, selected: Mapping[str, pd.DataFrame]) -> str | None:
@@ -836,6 +847,121 @@ def send(server: str, topic: str, message: Message, *, timeout: float = 15) -> N
     response.raise_for_status()
 
 
+# ---------------------------------------------------------------- Telegram
+
+TELEGRAM_API = "https://api.telegram.org"
+TELEGRAM_MAX_WAIT_S = 60  # a longer retry_after than this is not waited for
+
+
+class TelegramFailed(RuntimeError):
+    """The Bot API refused or could not be reached. Carries the HTTP code (None: no answer),
+    never the URL, which holds the token."""
+
+    def __init__(self, code: int | None, reason: str = "") -> None:
+        super().__init__(reason or (f"HTTP {code}" if code else "no answer"))
+        self.code = code
+
+
+def telegram_size(text: str) -> int:
+    """Telegram's length: UTF-16 code units (an emoji outside the basic plane counts two)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def telegram_text(message: Message) -> str:
+    """Plain text: the title, the text, then the tap link at the end."""
+    body = message.body if message.telegram_body is None else message.telegram_body
+    tail = f"\n\n{message.click}" if message.click else ""
+    room = TELEGRAM_MAX - telegram_size(message.title) - telegram_size(tail) - 4
+    if telegram_size(body) > room:  # a message not built by build_message: cut, never refused
+        body = body[: room - 2]
+        while telegram_size(body) > room - 2:
+            body = body[:-1]
+        body = body.rstrip() + "\n…"
+    return "\n\n".join(part for part in (message.title, body) if part) + tail
+
+
+def telegram_config() -> tuple[str, str] | None:
+    """(token, chat id) from TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID; None when either is unset."""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    return (token, chat) if token and chat else None
+
+
+def send_telegram(
+    token: str,
+    chat_id: str,
+    message: Message,
+    *,
+    timeout: float = 15,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """Send through the Bot API's sendMessage as plain text, link previews off. On HTTP 429
+    waits the retry_after Telegram gives and tries exactly once more (no loops). Returns the
+    characters sent; raises TelegramFailed, never a requests error (its text holds the URL)."""
+    text = telegram_text(message)
+    payload = {
+        "chat_id": chat_id,
+        "text": text,
+        "link_preview_options": {"is_disabled": True},
+    }
+    url = f"{TELEGRAM_API}/bot{token}/sendMessage"
+    for attempt in (1, 2):
+        try:
+            response = requests.post(url, json=payload, timeout=timeout)
+        except requests.RequestException as exc:
+            raise TelegramFailed(None, type(exc).__name__) from None
+        if response.status_code == 429 and attempt == 1:
+            wait = _retry_after(response)
+            if wait is not None and wait <= TELEGRAM_MAX_WAIT_S:
+                status(f"Telegram: HTTP 429, retrying once in {wait:.0f}s")
+                sleep(wait)
+                continue
+        if response.status_code != 200:
+            raise TelegramFailed(response.status_code)
+        return telegram_size(text)
+    raise AssertionError("unreachable")
+
+
+def _retry_after(response) -> float | None:
+    try:
+        return float(response.json()["parameters"]["retry_after"])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def push_telegram(message: Message, *, sleep: Callable[[float], None] = time.sleep) -> bool:
+    """Send to Telegram if it is set up. Never raises and logs one status line only:
+    sent (N chars), failed (HTTP code) or not set up. True when it was delivered."""
+    setup = telegram_config()
+    if setup is None:
+        status("Telegram: not set up")
+        return False
+    try:
+        chars = send_telegram(*setup, message, sleep=sleep)
+    except TelegramFailed as exc:
+        status(f"Telegram: failed ({exc.code if exc.code else exc})")
+        return False
+    except Exception as exc:  # noqa: BLE001 - the second channel never fails a job
+        status(f"Telegram: failed ({type(exc).__name__})")
+        return False
+    status(f"Telegram: sent ({chars} chars)")
+    return True
+
+
+def push_all(server: str, topic: str, message: Message) -> bool:
+    """ntfy (when a topic is given) and Telegram, each on its own: one failing never stops the
+    other. Logs status only. True when at least one channel delivered."""
+    ntfy_ok = False
+    if topic:
+        try:
+            send(server, topic, message)
+            ntfy_ok = True
+            status("Push: sent")
+        except Exception as exc:  # noqa: BLE001 - Telegram still gets its message
+            status(f"Push: FAILED ({type(exc).__name__})")
+    return push_telegram(message) or ntfy_ok
+
+
 # ---------------------------------------------------------------- size limit
 
 
@@ -850,13 +976,23 @@ def _join(lines: list[Line]) -> str:
     return "\n".join(out)
 
 
-def fit(lines: list[Line], limit: int = NTFY_LIMIT, more: str = "on Today") -> str:
-    """The message under ntfy's size limit. Drops headlines from the bottom up, then facts
-    from the bottom up (the top names keep theirs), then whole stocks from the end."""
+def _utf8_size(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def fit(
+    lines: list[Line],
+    limit: int = NTFY_LIMIT,
+    more: str = "on Today",
+    size: Callable[[str], int] = _utf8_size,
+) -> str:
+    """The message under a size limit (`size`: UTF-8 bytes for ntfy, `telegram_size` for
+    Telegram). Drops headlines from the bottom up, then facts from the bottom up (the top
+    names keep theirs), then whole stocks from the end."""
     lines = list(lines)
 
     def too_big() -> bool:
-        return len(_join(lines).encode("utf-8")) > limit
+        return size(_join(lines)) > limit
 
     for role in ("news", "fact"):
         while too_big():
@@ -867,7 +1003,7 @@ def fit(lines: list[Line], limit: int = NTFY_LIMIT, more: str = "on Today") -> s
     if not too_big():
         return _join(lines)
     cut = 0
-    while lines and len((_join(lines) + f"\n… {cut} more {more}").encode("utf-8")) > limit:
+    while lines and size(_join(lines) + f"\n… {cut} more {more}") > limit:
         if lines.pop().role == "hit":
             cut += 1
     marker = Line("note", f"… {cut} more {more}")
