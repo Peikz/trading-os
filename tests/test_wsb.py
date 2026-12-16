@@ -198,6 +198,16 @@ class TestStreaming:
         data = lines(comment("AAAA")).rstrip(b"\n")
         assert len(list(wsb.subreddit_lines([data]))) == 1
 
+    def test_spaced_and_compact_json(self):
+        spaced = json.dumps({"subreddit": "wallstreetbets", "body": "AAAA"}).encode()
+        plain = json.dumps({"subreddit": "wallstreetbets", "body": "CCCC"}, separators=(",", ":"))
+        plain = plain.encode()
+        other = json.dumps({"subreddit": "wallstreetbetsELITE", "body": "BBB"}).encode()
+        data = b"\n".join([spaced, other, plain]) + b"\n"
+        assert b'": "' in spaced
+        got = [json.loads(x)["body"] for x in wsb.subreddit_lines([data])]
+        assert got == ["AAAA", "CCCC"]
+
     def test_scan_skips_malformed_lines_and_foreign_mentions(self, extractor):
         foreign = comment("AAAA", sub="other")
         foreign["body"] = 'quote "subreddit":"wallstreetbets" AAAA'

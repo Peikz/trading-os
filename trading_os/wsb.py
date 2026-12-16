@@ -299,9 +299,11 @@ def combine(frames: Iterable[pd.DataFrame]) -> pd.DataFrame:
 
 
 def subreddit_lines(chunks: Iterable[bytes], subreddit: str = SUBREDDIT) -> Iterator[bytes]:
-    """Lines of an ndjson byte stream that carry `"subreddit":"<name>"`. The search runs on the
-    raw chunks (C speed), so only the matching lines are ever split out or parsed."""
-    needle = b'"subreddit":"' + subreddit.encode() + b'"'
+    """Lines of an ndjson byte stream that carry `"subreddit":"<name>"` or `"subreddit": "<name>"`
+    (some dumps are written with a space after the colon). The search runs on the raw chunks
+    (C speed), so only the matching lines are ever split out or parsed."""
+    name = subreddit.encode()
+    needles = (b'"subreddit":"' + name + b'"', b'"subreddit": "' + name + b'"')
     carry = b""
     for chunk in chunks:
         buf = carry + chunk
@@ -310,13 +312,16 @@ def subreddit_lines(chunks: Iterable[bytes], subreddit: str = SUBREDDIT) -> Iter
             carry = buf
             continue
         body, carry = buf[: cut + 1], buf[cut + 1 :]
-        pos = body.find(needle)
-        while pos >= 0:
-            start = body.rfind(b"\n", 0, pos) + 1
-            end = body.find(b"\n", pos)
-            yield body[start:end]
-            pos = body.find(needle, end)
-    if carry and needle in carry:
+        starts = set()
+        for needle in needles:
+            pos = body.find(needle)
+            while pos >= 0:
+                start = body.rfind(b"\n", 0, pos) + 1
+                starts.add(start)
+                pos = body.find(needle, body.find(b"\n", pos))
+        for start in sorted(starts):
+            yield body[start : body.find(b"\n", start)]
+    if carry and any(needle in carry for needle in needles):
         yield carry
 
 
