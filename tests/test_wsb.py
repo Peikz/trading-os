@@ -554,3 +554,28 @@ class TestTorrentFallback:
         items = [{"month": "2025-06", "kind": "comments", "infohash": "new"}]
         with pytest.raises(wsb.TorrentMissing):
             self.run(monkeypatch, items, {"old": ["RC_2016-05.zst"]})
+
+
+class TestBuildEmptyMonth:
+    def run(self, monkeypatch, tmp_path, month):
+        symbols = tmp_path / "symbols.txt"
+        symbols.write_text("AAPL\n")
+        monkeypatch.setattr(wsb, "download_file", lambda *a, **k: tmp_path / "x.zst")
+        monkeypatch.setattr(wsb, "read_chunks", lambda path: iter([]))
+        out = tmp_path / "out"
+        code = wsb.build(month, "submissions", "h", symbols, out, tmp_path / "work")
+        return code, sorted(p.name for p in out.glob("*.parquet")) if out.exists() else []
+
+    def test_early_month_may_be_empty(self, monkeypatch, tmp_path):
+        code, files = self.run(monkeypatch, tmp_path, "2012-02")
+        assert code == 0
+        assert files == [
+            "wsb_flair_part_2012-02.parquet",
+            "wsb_flair_summary_part_2012-02.parquet",
+            "wsb_part_2012-02_submissions.parquet",
+        ]
+
+    def test_later_empty_month_fails(self, monkeypatch, tmp_path):
+        code, files = self.run(monkeypatch, tmp_path, "2016-05")
+        assert code == 1
+        assert files == []
