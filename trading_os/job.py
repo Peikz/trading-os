@@ -55,7 +55,8 @@ NTFY_RETRY_WAIT_S = 10
 
 
 class PushFailed(RuntimeError):
-    """ntfy could not be reached; the run's data was still saved."""
+    """No channel delivered the push (ntfy unreachable, Telegram failed or not set up); the
+    run's data was still saved."""
 
 
 def parse_args(description: str, argv: list[str] | None = None) -> argparse.Namespace:
@@ -265,12 +266,17 @@ def run(slot: str, label: str, args: argparse.Namespace) -> int:
                 label="ntfy",
                 wait_s=NTFY_RETRY_WAIT_S,
             )
-            pushed = {name: set(hits["ticker"]) for name, hits in selected.items()}
             size = notify.payload_size(message.title, message.body, message.click)
             status(f"Push: sent ({size} of {notify.PAYLOAD_LIMIT} bytes as relayed)")
         except requests.RequestException as exc:
             push_error = exc
             status(f"Push: FAILED ({type(exc).__name__}), saving data anyway")
+        # The second channel (Emil, 14 Dec 2026), on its own: it never stops ntfy or fails
+        # the run, and a push Telegram delivered counts as sent even when ntfy was down.
+        if notify.push_telegram(message):
+            push_error = None
+        if push_error is None:
+            pushed = {name: set(hits["ticker"]) for name, hits in selected.items()}
 
     candidates = store.build_candidates(results, ctx, pushed)
     snapshot = None if slot in INTRADAY_SLOTS else uni
@@ -290,7 +296,7 @@ def run(slot: str, label: str, args: argparse.Namespace) -> int:
     if slot == "eod" and not ctx.forced:
         _epstudy(cfg, candidates)
     if push_error is not None:
-        raise PushFailed("ntfy unreachable after one retry; data saved") from push_error
+        raise PushFailed("no channel delivered (ntfy after one retry); data saved") from push_error
     status(f"{label}: done")
     return 0
 

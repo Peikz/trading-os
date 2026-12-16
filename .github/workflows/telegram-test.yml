@@ -1,0 +1,31 @@
+# Sends one Telegram test message (Emil, 14 Dec 2026) to check the TELEGRAM_BOT_TOKEN and
+# TELEGRAM_CHAT_ID secrets. This repo is public and so is this log: it prints one status line
+# (sent, failed with the HTTP code, or not set up), never the token, chat id or text.
+# Run by hand: Actions -> Telegram test -> Run workflow.
+
+name: Telegram test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+
+      - run: uv sync --frozen --no-dev
+
+      - name: Send the test message
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: uv run --frozen --no-dev python scripts/telegram_test.py

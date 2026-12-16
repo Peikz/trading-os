@@ -1,7 +1,7 @@
 """Price-alert watcher (Emil, 22 Oct 2026): every minute of the regular session, live prices for
 last close's BO-Watch and MA-surf pivots, your open positions' stops, your own dashboard
-alerts and the +2R add on open EP/EP9M/Luk positions (from 15:45); one ntfy push per event
-(`trading_os/alerts.py`). Runs on the PC for now, later on the server:
+alerts and the +2R add on open EP/EP9M/Luk positions (from 15:45); one push per event, to ntfy
+and Telegram (`trading_os/alerts.py`). Runs on the PC for now, later on the server:
 `scripts\\start_alerts.ps1`. Facts only; nothing places orders.
 
 uv run python scripts/alert_watch.py --data-dir ../trading-os-data          # runs until stopped
@@ -13,7 +13,8 @@ session, 09:25-12:44 and 12:45-16:00 New York (a job may run at most 6 hours), w
 from the repo's secrets; the workflow commits what fired when the run ends.
 
 Needs ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY and NTFY_TOPIC in the environment
-(`scripts\\set_local_secrets.ps1`). Prints times and counts only.
+(`scripts\\set_local_secrets.ps1`); TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID add Telegram.
+Prints times and counts only.
 """
 
 from __future__ import annotations
@@ -96,7 +97,11 @@ def main(argv: list[str] | None = None) -> int:
     def push(title: str, body: str) -> None:
         if args.no_push:
             return
-        notify.send(cfg.notify["server"], topic, notify.Message(f"Trading OS · {title}", body))
+        message = notify.Message(f"Trading OS · {title}", body)
+        # ntfy and Telegram, each on its own; nothing delivered: the alert stays unfired and
+        # the next minute's check tries again.
+        if not notify.push_all(cfg.notify["server"], topic, message):
+            raise RuntimeError("no push channel delivered")
 
     until = dt.time.fromisoformat(args.until) if args.until else None
     items, built = pd.DataFrame(), None  # None: build the list on the first pass

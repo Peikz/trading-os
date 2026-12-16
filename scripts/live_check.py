@@ -221,8 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.no_push and topic:
             cfg = load_config()
             message = notify.Message(f"Trading OS · live check {today:%d %b}", "\n".join(pushes))
-            notify.send(cfg.notify["server"], topic, message)
-            status("Push: sent")
+            notify.push_all(cfg.notify["server"], topic, message)  # logs each channel's status
         return 0
 
     return run_guarded(run, args.data_dir / "logs", "live-check")
