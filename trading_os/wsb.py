@@ -42,6 +42,10 @@ from trading_os.logsafe import status
 from trading_os.store import PARQUET_OPTIONS
 
 SUBREDDIT = "wallstreetbets"
+# r/wallstreetbets was created on 31 Jan 2012 and was near empty for months: the dumps hold
+# no record of it in 2012-01..03 (run 49394409770). Earlier months may be empty and still
+# get (empty) part files; from this month on a zero fails the job.
+FIRST_FULL_MONTH = "2013-01"
 USER_AGENT = "trading-os-research"
 DATABASE_URL = "https://academictorrents.com/database.xml"
 TORRENT_URL = "https://academictorrents.com/download/{}.torrent"
@@ -295,9 +299,11 @@ def combine(frames: Iterable[pd.DataFrame]) -> pd.DataFrame:
 
 
 def subreddit_lines(chunks: Iterable[bytes], subreddit: str = SUBREDDIT) -> Iterator[bytes]:
-    """Lines of an ndjson byte stream that carry `"subreddit":"<name>"`. The search runs on the
-    raw chunks (C speed), so only the matching lines are ever split out or parsed."""
-    needle = b'"subreddit":"' + subreddit.encode() + b'"'
+    """Lines of an ndjson byte stream that carry `"subreddit":"<name>"` or `"subreddit": "<name>"`
+    (some dumps are written with a space after the colon). The search runs on the raw chunks
+    (C speed), so only the matching lines are ever split out or parsed."""
+    name = subreddit.encode()
+    needles = (b'"subreddit":"' + name + b'"', b'"subreddit": "' + name + b'"')
     carry = b""
     for chunk in chunks:
         buf = carry + chunk
@@ -306,13 +312,16 @@ def subreddit_lines(chunks: Iterable[bytes], subreddit: str = SUBREDDIT) -> Iter
             carry = buf
             continue
         body, carry = buf[: cut + 1], buf[cut + 1 :]
-        pos = body.find(needle)
-        while pos >= 0:
-            start = body.rfind(b"\n", 0, pos) + 1
-            end = body.find(b"\n", pos)
-            yield body[start:end]
-            pos = body.find(needle, end)
-    if carry and needle in carry:
+        starts = set()
+        for needle in needles:
+            pos = body.find(needle)
+            while pos >= 0:
+                start = body.rfind(b"\n", 0, pos) + 1
+                starts.add(start)
+                pos = body.find(needle, body.find(b"\n", pos))
+        for start in sorted(starts):
+            yield body[start : body.find(b"\n", start)]
+    if carry and any(needle in carry for needle in needles):
         yield carry
 
 
@@ -676,8 +685,8 @@ def build(
         f"WSB {month} {kind}: {matched} records of the subreddit, "
         f"{agg.mentions} mentions, {len(frame)} rows"
     )
-    if matched == 0:
-        return 1  # the dump holds the subreddit every month from 2012: a zero means a bad read
+    if matched == 0 and month >= FIRST_FULL_MONTH:
+        return 1  # the subreddit is in every dump from FIRST_FULL_MONTH: a zero means a bad read
     if collector is not None:
         summary = collector.summary()
         named = int((summary["flair"] != NO_FLAIR).sum()) if len(summary) else 0

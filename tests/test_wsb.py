@@ -198,6 +198,16 @@ class TestStreaming:
         data = lines(comment("AAAA")).rstrip(b"\n")
         assert len(list(wsb.subreddit_lines([data]))) == 1
 
+    def test_spaced_and_compact_json(self):
+        spaced = json.dumps({"subreddit": "wallstreetbets", "body": "AAAA"}).encode()
+        plain = json.dumps({"subreddit": "wallstreetbets", "body": "CCCC"}, separators=(",", ":"))
+        plain = plain.encode()
+        other = json.dumps({"subreddit": "wallstreetbetsELITE", "body": "BBB"}).encode()
+        data = b"\n".join([spaced, other, plain]) + b"\n"
+        assert b'": "' in spaced
+        got = [json.loads(x)["body"] for x in wsb.subreddit_lines([data])]
+        assert got == ["AAAA", "CCCC"]
+
     def test_scan_skips_malformed_lines_and_foreign_mentions(self, extractor):
         foreign = comment("AAAA", sub="other")
         foreign["body"] = 'quote "subreddit":"wallstreetbets" AAAA'
@@ -554,3 +564,28 @@ class TestTorrentFallback:
         items = [{"month": "2025-06", "kind": "comments", "infohash": "new"}]
         with pytest.raises(wsb.TorrentMissing):
             self.run(monkeypatch, items, {"old": ["RC_2016-05.zst"]})
+
+
+class TestBuildEmptyMonth:
+    def run(self, monkeypatch, tmp_path, month):
+        symbols = tmp_path / "symbols.txt"
+        symbols.write_text("AAPL\n")
+        monkeypatch.setattr(wsb, "download_file", lambda *a, **k: tmp_path / "x.zst")
+        monkeypatch.setattr(wsb, "read_chunks", lambda path: iter([]))
+        out = tmp_path / "out"
+        code = wsb.build(month, "submissions", "h", symbols, out, tmp_path / "work")
+        return code, sorted(p.name for p in out.glob("*.parquet")) if out.exists() else []
+
+    def test_early_month_may_be_empty(self, monkeypatch, tmp_path):
+        code, files = self.run(monkeypatch, tmp_path, "2012-02")
+        assert code == 0
+        assert files == [
+            "wsb_flair_part_2012-02.parquet",
+            "wsb_flair_summary_part_2012-02.parquet",
+            "wsb_part_2012-02_submissions.parquet",
+        ]
+
+    def test_later_empty_month_fails(self, monkeypatch, tmp_path):
+        code, files = self.run(monkeypatch, tmp_path, "2016-05")
+        assert code == 1
+        assert files == []
