@@ -8,12 +8,19 @@
 # every part of that year inside the range exists. The symbol list (broker assets, listed and
 # delisted, plus the private universe snapshots) is built in the plan job and kept in the same
 # private release. Files larger than "max_gb" are left out (the runner disk is the limit). A run builds at most 250 files (the matrix limit); run again for the rest.
-# A submissions job also writes the DD-flair posts of its month (wsb_flair_part_YYYY-MM.parquet:
-# one row per submission and ticker with id, created_utc, score, num_comments, flair) and the
+# A submissions job also writes the flaired posts of its month (wsb_flair_part_YYYY-MM.parquet:
+# one row per submission and ticker with id, created_utc, score, num_comments, flair; default
+# flairs DD, Due Diligence, Loss, Gain, YOLO, so filter on the flair text) and the
 # count of every flair value that month (wsb_flair_summary_part_YYYY-MM.parquet); the merge job
 # adds wsb_flair_YYYY.parquet and wsb_flair_summary_YYYY.parquet. "flair_only" builds only that
 # output, and only for months whose submissions counts part already exists (counts parts are
 # left as they are). "flairs" is the comma-separated list of flair words (case-insensitive).
+# "extras" is an optional comma-separated list of extra subreddits (e.g. stocks,investing,
+# options,pennystocks) counted in the SAME pass over the same download: mention counts only, to
+# reddit_<sub>_part_YYYY-MM_KIND.parquet and reddit_<sub>_counts_YYYY.parquet (the wsb_* files
+# keep their meaning). Empty = as before. A month is rebuilt when the wsb part or any extra
+# part is missing (or "redo"). Year files are always rebuilt from ALL monthly parts of that
+# year in the release (not only the months of this run), written only if no part is missing.
 # "estimate_only" logs file sizes and expected runtime from the torrent files and stops; it
 # downloads no dump. Manual runs only. This repo is public: counts only, no text, no user names.
 
@@ -37,12 +44,15 @@ on:
         description: "Leave out dump files larger than this many GB (runner disk)"
         default: "55"
       flair_only:
-        description: "Only build the DD-flair output, for months whose counts parts already exist"
+        description: "Only build the flair output, for months whose counts parts already exist"
         type: boolean
         default: false
       flairs:
-        description: "Flair words that count as DD, comma separated (case-insensitive)"
-        default: "dd,due diligence"
+        description: "Flair words to keep per ticker, comma separated (case-insensitive)"
+        default: "dd,due diligence,loss,gain,yolo"
+      extras:
+        description: "Extra subreddits counted in the same pass, comma separated (empty = none)"
+        default: ""
 
 permissions:
   contents: read
@@ -95,6 +105,7 @@ jobs:
           ESTIMATE_ONLY: ${{ inputs.estimate_only }}
           MAX_GB: ${{ inputs.max_gb }}
           FLAIR_ONLY: ${{ inputs.flair_only }}
+          EXTRAS: ${{ inputs.extras }}
         run: |
           REPO="${{ github.repository_owner }}/trading-os-data"
           : > existing.txt
@@ -105,7 +116,7 @@ jobs:
           [ "$REDO" = "true" ] && flags="$flags --redo"
           [ "$ESTIMATE_ONLY" = "true" ] && flags="$flags --estimate-only"
           [ "$FLAIR_ONLY" = "true" ] && flags="$flags --flair-only"
-          uv run --frozen --no-dev python -m trading_os.wsb plan --months "$MONTHS" --existing existing.txt $flags > matrix.json
+          uv run --frozen --no-dev python -m trading_os.wsb plan --months "$MONTHS" --existing existing.txt --extras "$EXTRAS" $flags > matrix.json
           echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
           echo "count=$(python3 -c 'import json; print(len(json.load(open("matrix.json"))["include"]))')" >> "$GITHUB_OUTPUT"
 
@@ -151,10 +162,13 @@ jobs:
           INFOHASH: ${{ matrix.infohash }}
           FLAIR_ONLY: ${{ matrix.flair_only }}
           FLAIRS: ${{ inputs.flairs }}
+          WSB: ${{ matrix.wsb }}
+          EXTRAS: ${{ matrix.extras }}
         run: |
           flags=""
           [ "$FLAIR_ONLY" = "true" ] && flags="--flair-only"
-          uv run --frozen --no-dev python -m trading_os.wsb build --month "$MONTH" --kind "$KIND" --infohash "$INFOHASH" --symbols wsb_symbols.txt --out out --work "$RUNNER_TEMP/dump" --flairs "$FLAIRS" $flags
+          [ "$WSB" = "false" ] && flags="$flags --no-wsb"
+          uv run --frozen --no-dev python -m trading_os.wsb build --month "$MONTH" --kind "$KIND" --infohash "$INFOHASH" --symbols wsb_symbols.txt --out out --work "$RUNNER_TEMP/dump" --flairs "$FLAIRS" --extras "$EXTRAS" $flags
 
       - name: Upload
         env:
@@ -179,15 +193,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
           MONTHS: ${{ inputs.months }}
-          REDO: ${{ inputs.redo }}
+          EXTRAS: ${{ inputs.extras }}
         run: |
           REPO="${{ github.repository_owner }}/trading-os-data"
           mkdir -p parts
-          gh release view wsb-mentions -R "$REPO" --json assets -q '.assets[].name' > existing.txt
-          gh release download wsb-mentions -R "$REPO" -D parts -p 'wsb_part_*.parquet' -p 'wsb_flair_part_*.parquet' -p 'wsb_flair_summary_part_*.parquet' || echo "no parts in the release"
-          flags=""
-          [ "$REDO" = "true" ] && flags="--redo"
-          uv run --frozen --no-dev python -m trading_os.wsb merge parts --months "$MONTHS" --existing existing.txt --out years $flags
+          # every monthly part in the release, so a year file never covers only this run's months
+          gh release download wsb-mentions -R "$REPO" -D parts -p 'wsb_part_*.parquet' -p 'wsb_flair_part_*.parquet' -p 'wsb_flair_summary_part_*.parquet' -p 'reddit_*_part_*.parquet' || echo "no parts in the release"
+          uv run --frozen --no-dev python -m trading_os.wsb merge parts --months "$MONTHS" --extras "$EXTRAS" --out years
           if ls years/*.parquet >/dev/null 2>&1; then
             gh release upload wsb-mentions years/*.parquet -R "$REPO" --clobber
             echo "uploaded: $(ls years | wc -l) year files"
@@ -198,5 +210,5 @@ jobs:
         run: |
           REPO="${{ github.repository_owner }}/trading-os-data"
           mkdir -p released
-          gh release download wsb-mentions -R "$REPO" -D released -p 'wsb_counts_*.parquet' -p 'wsb_flair_[0-9]*.parquet' || echo "no year files in the release"
+          gh release download wsb-mentions -R "$REPO" -D released -p 'wsb_counts_*.parquet' -p 'wsb_flair_[0-9]*.parquet' -p 'reddit_*_counts_*.parquet' || echo "no year files in the release"
           uv run --frozen --no-dev python -m trading_os.wsb check released

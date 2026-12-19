@@ -347,26 +347,68 @@ class TestMerge:
             for kind in wsb.KINDS:
                 self.part(parts, month, kind)
         self.part(parts, "2022-01", "comments")  # the submissions part of 2022 is missing
-        assert wsb.merge(parts, "2021-01..2022-01", out, set()) == 0
-        # 2021 asks for 12 months, only 2 are there: nothing is written
-        assert not list(out.glob("*.parquet"))
-        assert wsb.merge(parts, "2021-01..2021-02", out, set()) == 0
+        assert wsb.merge(parts, "2021-01..2021-02", out, flair=False) == 0
+        assert wsb.merge(parts, "2022-01", out, flair=False) == 0
         frame = pd.read_parquet(out / "wsb_counts_2021.parquet")
         assert len(frame) == 2
         assert list(frame["comments"]) == [1, 1] and list(frame["submissions"]) == [1, 1]
+        assert not (out / "wsb_counts_2022.parquet").exists()
 
-    def test_existing_year_file_is_kept_unless_redo(self, tmp_path):
+    def test_year_file_uses_all_parts_not_only_the_run_months(self, tmp_path):
+        parts, out = tmp_path / "parts", tmp_path / "out"
+        parts.mkdir()
+        for month in ("2020-05", "2020-06", "2020-07"):
+            for kind in wsb.KINDS:
+                self.part(parts, month, kind)
+        wsb.merge(parts, "2020-06", out, flair=False)  # a redo of one month
+        frame = pd.read_parquet(out / "wsb_counts_2020.parquet")
+        assert sorted(frame["date"].dt.strftime("%Y-%m")) == ["2020-05", "2020-06", "2020-07"]
+        assert frame["comments"].sum() == 3 and frame["submissions"].sum() == 3
+
+    def test_year_file_is_rebuilt_when_a_part_changes(self, tmp_path):
         parts, out = tmp_path / "parts", tmp_path / "out"
         parts.mkdir()
         for kind in wsb.KINDS:
             self.part(parts, "2021-03", kind)
-        have = {wsb.year_name(2021)}
-        wsb.merge(parts, "2021-03", out, have)
-        assert not list(out.glob("*.parquet"))
-        wsb.merge(parts, "2021-03", out, have, redo=True)
-        assert (out / "wsb_counts_2021.parquet").exists()
+        wsb.merge(parts, "2021-03", out, flair=False)
+        self.part(parts, "2021-03", "comments", ticker="BBB")
+        wsb.merge(parts, "2021-03", out, flair=False)
+        assert set(pd.read_parquet(out / "wsb_counts_2021.parquet")["ticker"]) == {"AAAA", "BBB"}
         assert wsb.check(out) == 0
         assert wsb.check(tmp_path / "none") == 1
+
+    def test_flair_year_uses_all_flair_parts(self, tmp_path):
+        parts, out = tmp_path / "parts", tmp_path / "out"
+        parts.mkdir()
+        for month in ("2020-05", "2020-06"):
+            posts = pd.DataFrame([(month, "AAAA", 1, 1, 1, "DD")], columns=wsb.FLAIR_COLUMNS)
+            posts.to_parquet(parts / wsb.flair_part_name(month))
+            summary = pd.DataFrame([(month, "DD", 1)], columns=wsb.FLAIR_SUMMARY_COLUMNS)
+            summary.to_parquet(parts / wsb.flair_summary_part_name(month))
+        wsb.merge(parts, "2020-06", out)
+        assert len(pd.read_parquet(out / "wsb_flair_2020.parquet")) == 2
+        (parts / wsb.flair_part_name("2020-05")).unlink()  # a gap: no year file
+        (out / "wsb_flair_2020.parquet").unlink()
+        wsb.merge(parts, "2020-06", out)
+        assert not (out / "wsb_flair_2020.parquet").exists()
+
+    def test_extra_subreddit_year_files(self, tmp_path):
+        parts, out = tmp_path / "parts", tmp_path / "out"
+        parts.mkdir()
+        for month in ("2021-01", "2021-02"):
+            for kind in wsb.KINDS:
+                self.part(parts, month, kind)
+                frame = wsb.Aggregator(wsb.Extractor(SYMBOLS))
+                frame.add(kind, {"created_utc": DAY1, "body": "CCCC", "title": "CCCC"})
+                frame.frame().to_parquet(parts / wsb.part_name(month, kind, "stocks"))
+        wsb.merge(parts, "2021-01..2021-02", out, flair=False)  # stocks found in the folder
+        assert set(p.name for p in out.glob("*.parquet")) == {
+            "wsb_counts_2021.parquet",
+            "reddit_stocks_counts_2021.parquet",
+        }
+        got = pd.read_parquet(out / "reddit_stocks_counts_2021.parquet")
+        assert set(got["ticker"]) == {"CCCC"} and got["comments"].sum() == 2
+        assert wsb.check(out) == 0
 
 
 def test_file_command_round_trip(tmp_path):
@@ -510,12 +552,12 @@ class TestFlair:
         wsb.write_parquet(fl.frame(), parts, wsb.flair_part_name("2021-03"))
         wsb.write_parquet(fl.summary(), parts, wsb.flair_summary_part_name("2021-03"))
         out = tmp_path / "out"
-        wsb.merge_flair(parts, "2021-03", out, set())
+        wsb.merge_flair(parts, "2021-03", out)
         year = pd.read_parquet(out / wsb.flair_year_name(2021))
         assert year["submission_id"].tolist() == ["a"]
         summ = pd.read_parquet(out / wsb.flair_summary_year_name(2021))
         assert summ["submissions"].sum() == 2
-        wsb.merge_flair(parts, "2021-03..2021-04", tmp_path / "none", set())
+        wsb.merge_flair(parts, "2021-03..2021-04", tmp_path / "none")
         assert not (tmp_path / "none").exists()  # April's parts are missing
 
 
@@ -589,3 +631,153 @@ class TestBuildEmptyMonth:
         code, files = self.run(monkeypatch, tmp_path, "2016-05")
         assert code == 1
         assert files == []
+
+
+class TestFlairList:
+    def test_default_flairs(self):
+        match = wsb.flair_matcher(wsb.DEFAULT_FLAIRS)
+        for flair in ("DD", "Due Diligence", "Loss", "LOSS", "gain", "YOLO", ":dd: DD", "Gain 🚀"):
+            assert match(flair), flair
+        for flair in ("ADD", "Discussion", "Gains", "Yolos", "News", ""):
+            assert not match(flair), flair
+
+    def test_collector_keeps_rows_with_the_flair_text(self):
+        col = wsb.FlairCollector()
+        for flair in ("Loss", "YOLO", "Gain", "DD", "Meme"):
+            col.add({"id": flair, "link_flair_text": flair}, DAY1, {"AAAA"})
+        assert [r[5] for r in col.rows] == ["Loss", "YOLO", "Gain", "DD"]
+        assert {f for (_, f) in col.values} == {"Loss", "YOLO", "Gain", "DD", "Meme"}
+
+    def test_dd_only_list_still_works(self):
+        col = wsb.FlairCollector(wsb.DD_FLAIRS)
+        col.add({"id": "a", "link_flair_text": "Loss"}, DAY1, {"AAAA"})
+        col.add({"id": "b", "link_flair_text": "DD"}, DAY1, {"AAAA"})
+        assert [r[5] for r in col.rows] == ["DD"]
+
+
+class TestExtraSubreddits:
+    def test_parse_extras(self):
+        assert wsb.parse_extras("Stocks, investing,,wallstreetbets,stocks") == [
+            "stocks",
+            "investing",
+        ]
+        assert wsb.parse_extras("") == [] and wsb.parse_extras(None) == []
+        with pytest.raises(ValueError):
+            wsb.parse_extras("bad name")
+
+    def test_names(self):
+        assert wsb.part_name("2021-03", "comments") == "wsb_part_2021-03_comments.parquet"
+        assert (
+            wsb.part_name("2021-03", "comments", "Stocks")
+            == "reddit_stocks_part_2021-03_comments.parquet"
+        )
+        assert wsb.year_name(2021, "options") == "reddit_options_counts_2021.parquet"
+        assert wsb.year_name(2021) == "wsb_counts_2021.parquet"
+
+    def test_lines_of_several_subreddits(self):
+        data = lines(
+            comment("AAAA", sub="stocks"),
+            comment("BBB", sub="other"),
+            comment("CCCC", sub="Investing"),
+            comment("AAAA", sub="wallstreetbets"),
+        )
+        names = ["stocks", "investing"]
+        got = [json.loads(x)["body"] for x in wsb.subreddit_lines([data], names, variants=True)]
+        assert got == ["AAAA", "CCCC"]
+        got = [json.loads(x)["body"] for x in wsb.subreddit_lines([data], names)]
+        assert got == ["AAAA"]  # without variants only the given spelling is searched
+
+    def test_routing(self, extractor):
+        data = (
+            lines(
+                comment("AAAA", sub="stocks"),
+                comment("BBB", sub="STOCKS"),
+                comment("CCCC", sub="Options"),
+                comment("AAAA", sub="wallstreetbets"),
+                comment("AAAA", sub="notwanted"),
+                comment("AAAA", sub="stocksandmore"),
+            )
+            + b'{"subreddit":"stocks" broken\n'
+        )
+        routes = {k: wsb.Aggregator(extractor) for k in ("wallstreetbets", "stocks", "options")}
+        for size in (13, len(data)):
+            chunks = [data[i : i + size] for i in range(0, len(data), size)]
+            for agg in routes.values():
+                agg.cells.clear()
+            matched = wsb.scan_routes(routes, "comments", chunks)
+            assert matched == {"wallstreetbets": 1, "stocks": 2, "options": 1}
+        assert set(routes["stocks"].frame()["ticker"]) == {"AAAA", "BBB"}
+        assert set(routes["options"].frame()["ticker"]) == {"CCCC"}
+        assert set(routes["wallstreetbets"].frame()["ticker"]) == {"AAAA"}
+
+    def test_plan_with_extras(self):
+        monthly = {"2021-03": "h"}
+        have = {wsb.part_name("2021-03", k) for k in wsb.KINDS}
+        items, left = wsb.plan("2021-03", have, monthly, None, extras=["stocks"])
+        assert [(i["kind"], i["wsb"], i["extras"]) for i in items] == [
+            ("comments", False, "stocks"),
+            ("submissions", False, "stocks"),
+        ]
+        have |= {wsb.part_name("2021-03", "comments", "stocks")}
+        items, left = wsb.plan("2021-03", have, monthly, None, extras=["stocks"])
+        assert [i["kind"] for i in items] == ["submissions"] and left["uploaded"] == 1
+        items, _ = wsb.plan("2021-03", have, monthly, None, redo=True, extras=["stocks"])
+        assert [(i["wsb"], i["extras"]) for i in items] == [(True, "stocks")] * 2
+        items, _ = wsb.plan("2021-03", set(), monthly, None)
+        assert [(i["wsb"], i["extras"]) for i in items] == [(True, "")] * 2
+
+    def test_estimate_grows_with_extras(self):
+        items = [{"month": "2021-03"}]
+        base = wsb.estimate(items, [10**10])
+        more = wsb.estimate(items, [10**10], extras=4)
+        assert more["longest_job_min"] > base["longest_job_min"]
+        assert base["total_gb"] == more["total_gb"] == 10
+
+    def test_build_writes_extra_parts(self, monkeypatch, tmp_path):
+        symbols = tmp_path / "symbols.txt"
+        symbols.write_text("AAAA\nBBB\n")
+        data = lines(
+            submission("AAAA"),
+            {**submission("BBB"), "subreddit": "Stocks"},
+            {**submission("BBB"), "subreddit": "other"},
+        )
+        monkeypatch.setattr(wsb, "download_file", lambda *a, **k: tmp_path / "x.zst")
+        monkeypatch.setattr(wsb, "read_chunks", lambda path: iter([data]))
+        out = tmp_path / "out"
+        code = wsb.build(
+            "2021-03", "submissions", "h", symbols, out, tmp_path / "work", extras=["stocks"]
+        )
+        assert code == 0
+        names = sorted(p.name for p in out.glob("*.parquet"))
+        assert names == [
+            "reddit_stocks_part_2021-03_submissions.parquet",
+            "wsb_flair_part_2021-03.parquet",
+            "wsb_flair_summary_part_2021-03.parquet",
+            "wsb_part_2021-03_submissions.parquet",
+        ]
+        stocks = pd.read_parquet(out / names[0])
+        assert list(stocks["ticker"]) == ["BBB"]
+        main = pd.read_parquet(out / "wsb_part_2021-03_submissions.parquet")
+        assert list(main["ticker"]) == ["AAAA"]
+
+    def test_build_extras_only(self, monkeypatch, tmp_path):
+        symbols = tmp_path / "symbols.txt"
+        symbols.write_text("AAAA\n")
+        data = lines({**submission("AAAA"), "subreddit": "stocks"})
+        monkeypatch.setattr(wsb, "download_file", lambda *a, **k: tmp_path / "x.zst")
+        monkeypatch.setattr(wsb, "read_chunks", lambda path: iter([data]))
+        out = tmp_path / "out"
+        code = wsb.build(
+            "2021-03",
+            "submissions",
+            "h",
+            symbols,
+            out,
+            tmp_path / "w",
+            extras=["stocks"],
+            wsb=False,
+        )
+        assert code == 0  # no wallstreetbets line is not an error when it is not asked for
+        assert [p.name for p in out.glob("*.parquet")] == [
+            "reddit_stocks_part_2021-03_submissions.parquet"
+        ]

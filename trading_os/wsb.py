@@ -14,10 +14,16 @@ submission_score. Distinct authors are kept per kind because one author set cann
 across files without keeping user names.
 
 A second output comes out of the same pass over a submissions file: the submissions whose
-link_flair_text is a DD flair (default "DD" / "Due Diligence", case-insensitive, whole words),
-one row per (submission, ticker) with the id, created_utc, score, num_comments and the flair,
-plus a per-month count of every flair value that appears. Old dumps may lack link_flair_text:
-that counts as no flair.
+link_flair_text is on the flair list (default DD, Due Diligence, Loss, Gain, YOLO;
+case-insensitive, whole words), one row per (submission, ticker) with the id, created_utc,
+score, num_comments and the flair text (filter on it: the files are no longer DD-only), plus a
+per-month count of every flair value that appears. Old dumps may lack link_flair_text: that
+counts as no flair.
+
+Optional extra subreddits ride in the same pass (one download, one decompress): each gets its
+own mention-count parts (reddit_<sub>_part_<month>_<kind>.parquet) and year files
+(reddit_<sub>_counts_<year>.parquet), counts only, same extractor and stoplist. The wsb_* files
+keep their meaning.
 
 This repo is public: logs print counts only, and nothing runs through a model.
 """
@@ -55,6 +61,7 @@ KINDS = ("comments", "submissions")
 PREFIX = {"comments": "RC", "submissions": "RS"}
 CHUNK = 1 << 24
 SYMBOL_SHAPE = re.compile(r"^[A-Z]{1,5}$")
+SUB_SHAPE = re.compile(r"^[a-z0-9_]{2,21}$")
 SHOUT_RATIO = 0.7  # share of capitals among the letters above which bare words are ignored
 SHOUT_MIN_LETTERS = 20
 DAY_SECONDS = 86_400
@@ -73,7 +80,8 @@ COLUMNS = [
 ]
 SUMMED = COLUMNS[2:]
 
-DD_FLAIRS = ("dd", "due diligence")  # default flair list (case-insensitive, whole words)
+DD_FLAIRS = ("dd", "due diligence")
+DEFAULT_FLAIRS = (*DD_FLAIRS, "loss", "gain", "yolo")  # case-insensitive, whole words
 NO_FLAIR = "(none)"
 FLAIR_COLUMNS = [
     "submission_id",
@@ -90,6 +98,7 @@ FLAIR_SUMMARY_COLUMNS = ["month", "flair", "submissions"]
 ASSUMED_DOWNLOAD_MBPS = 20.0
 ASSUMED_SCAN_MBPS = 40.0
 PARALLEL_JOBS = 20
+EXTRA_SCAN_COST = 0.25  # assumed extra scan time per extra subreddit (share of the base scan)
 MATRIX_LIMIT = 250  # GitHub Actions allows 256 jobs per matrix; run again for the rest
 
 # Words and abbreviations that are not tickers when they stand bare in capitals. A $ in front
@@ -176,7 +185,7 @@ def record_text(kind: str, rec: dict) -> str:
     return "\n".join(p for p in parts if isinstance(p, str) and p not in REMOVED)
 
 
-def flair_matcher(flairs: Iterable[str] = DD_FLAIRS):
+def flair_matcher(flairs: Iterable[str] = DEFAULT_FLAIRS):
     """A function flair text -> bool: True when any listed flair appears as whole words in the
     text, ignoring case (so ":dd: DD" and "Due Diligence" match, "ADD" does not)."""
     words = [re.escape(f.strip().lower()) for f in flairs if f.strip()]
@@ -191,14 +200,14 @@ def int_or_zero(value) -> int:
 
 
 class FlairCollector:
-    """DD-flair submissions (one row per submission and ticker) and, per UTC month, how many
-    submissions carried each flair value. Names and text are never kept."""
+    """Submissions with a listed flair (one row per submission and ticker) and, per UTC month,
+    how many submissions carried each flair value. Names and text are never kept."""
 
-    def __init__(self, flairs: Iterable[str] = DD_FLAIRS) -> None:
+    def __init__(self, flairs: Iterable[str] = DEFAULT_FLAIRS) -> None:
         self.is_dd = flair_matcher(flairs)
         self.rows: list[tuple] = []
         self.values: dict[tuple[str, str], int] = {}
-        self.posts = 0  # DD-flair submissions with at least one ticker
+        self.posts = 0  # listed-flair submissions with at least one ticker
 
     def add(self, rec: dict, created: int, tickers: set[str]) -> None:
         flair = rec.get("link_flair_text")
@@ -298,12 +307,25 @@ def combine(frames: Iterable[pd.DataFrame]) -> pd.DataFrame:
 # Streaming the dump
 
 
-def subreddit_lines(chunks: Iterable[bytes], subreddit: str = SUBREDDIT) -> Iterator[bytes]:
+def _needles(subreddit: str | Iterable[str], variants: bool) -> list[bytes]:
+    names = [subreddit] if isinstance(subreddit, str) else list(subreddit)
+    if variants:  # dumps are not always consistent in the case of the name
+        names = [n for name in names for n in (name, name.lower(), name.capitalize(), name.upper())]
+    out: list[bytes] = []
+    for name in dict.fromkeys(names):
+        out += [b'"subreddit":"' + name.encode() + b'"', b'"subreddit": "' + name.encode() + b'"']
+    return out
+
+
+def subreddit_lines(
+    chunks: Iterable[bytes], subreddit: str | Iterable[str] = SUBREDDIT, *, variants: bool = False
+) -> Iterator[bytes]:
     """Lines of an ndjson byte stream that carry `"subreddit":"<name>"` or `"subreddit": "<name>"`
-    (some dumps are written with a space after the colon). The search runs on the raw chunks
-    (C speed), so only the matching lines are ever split out or parsed."""
-    name = subreddit.encode()
-    needles = (b'"subreddit":"' + name + b'"', b'"subreddit": "' + name + b'"')
+    (some dumps are written with a space after the colon) for the name, or for any of several
+    names. The search runs on the raw chunks (C speed), so only the matching lines are ever
+    split out or parsed. With `variants` the lower, Capitalised and UPPER spellings of each name
+    are searched as well."""
+    needles = _needles(subreddit, variants)
     carry = b""
     for chunk in chunks:
         buf = carry + chunk
@@ -337,6 +359,27 @@ def scan(agg: Aggregator, kind: str, chunks: Iterable[bytes], subreddit: str = S
         if str(rec.get("subreddit", "")).lower() != subreddit.lower():
             continue
         matched += 1
+        agg.add(kind, rec)
+    return matched
+
+
+def scan_routes(
+    routes: dict[str, Aggregator], kind: str, chunks: Iterable[bytes]
+) -> dict[str, int]:
+    """One pass, several subreddits: each matching line goes to the aggregator of its subreddit
+    (names are compared case-insensitively; `routes` keys are lower-case). Returns the lines
+    matched per key. Lines of other subreddits and malformed lines are skipped."""
+    matched = dict.fromkeys(routes, 0)
+    for line in subreddit_lines(chunks, list(routes), variants=True):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        key = str(rec.get("subreddit", "")).lower()
+        agg = routes.get(key)
+        if agg is None:
+            continue
+        matched[key] += 1
         agg.add(kind, rec)
     return matched
 
@@ -456,12 +499,32 @@ def torrent_for(month: str, monthly: dict[str, str], big) -> str | None:
     return None
 
 
-def part_name(month: str, kind: str) -> str:
-    return f"wsb_part_{month}_{kind}.parquet"
+def sub_prefix(sub: str | None = None) -> str:
+    """File name prefix: `wsb` for the main subreddit, `reddit_<name>` for an extra one."""
+    return "wsb" if sub is None else f"reddit_{sub.lower()}"
 
 
-def year_name(year: int | str) -> str:
-    return f"wsb_counts_{year}.parquet"
+def part_name(month: str, kind: str, sub: str | None = None) -> str:
+    return f"{sub_prefix(sub)}_part_{month}_{kind}.parquet"
+
+
+def year_name(year: int | str, sub: str | None = None) -> str:
+    return f"{sub_prefix(sub)}_counts_{year}.parquet"
+
+
+def parse_extras(text: str | Iterable[str] | None) -> list[str]:
+    """Extra subreddit names from a comma-separated text: lower-case, de-duplicated, the main
+    subreddit and blanks dropped. A name that is not a plain subreddit name is an error."""
+    items = text.split(",") if isinstance(text, str) else list(text or [])
+    out: list[str] = []
+    for item in items:
+        name = item.strip().lower()
+        if not name or name == SUBREDDIT or name in out:
+            continue
+        if not SUB_SHAPE.match(name):
+            raise ValueError("not a subreddit name")
+        out.append(name)
+    return out
 
 
 def flair_part_name(month: str) -> str:
@@ -488,13 +551,17 @@ def plan(
     *,
     redo: bool = False,
     flair_only: bool = False,
+    extras: Iterable[str] = (),
 ) -> tuple[list[dict], dict[str, int]]:
-    """Matrix items {month, kind, infohash, name, flair_only} still to build, and counts of
-    what was left out. A part already uploaded is skipped unless `redo`. With `flair_only`
-    only the submissions files of months whose counts part exists but whose flair part does
-    not are planned (they are read again for the flair output alone)."""
+    """Matrix items {month, kind, infohash, name, flair_only, wsb, extras} still to build, and
+    counts of what was left out. A part already uploaded is skipped unless `redo`. An item is
+    needed when the wsb part or the part of any extra subreddit is missing; `wsb` says whether
+    the main subreddit is built and `extras` (comma separated) which extra ones. With
+    `flair_only` only the submissions files of months whose counts part exists but whose flair
+    part does not are planned (they are read again for the flair output alone; no extras)."""
     items: list[dict] = []
     left = {"uploaded": 0, "no_torrent": 0}
+    extras = list(extras)
     if flair_only:
         for month in month_range(spec):
             infohash = torrent_for(month, monthly, big)
@@ -513,6 +580,8 @@ def plan(
                         "infohash": infohash,
                         "name": name,
                         "flair_only": True,
+                        "wsb": True,
+                        "extras": "",
                     }
                 )
         return items, left
@@ -522,18 +591,23 @@ def plan(
             infohash = torrent_for(month, monthly, big)
             if infohash is None:
                 left["no_torrent"] += 1
-            elif name in existing and not redo:
+                continue
+            need_wsb = redo or name not in existing
+            need = [e for e in extras if redo or part_name(month, kind, e) not in existing]
+            if not need_wsb and not need:
                 left["uploaded"] += 1
-            else:
-                items.append(
-                    {
-                        "month": month,
-                        "kind": kind,
-                        "infohash": infohash,
-                        "name": name,
-                        "flair_only": False,
-                    }
-                )
+                continue
+            items.append(
+                {
+                    "month": month,
+                    "kind": kind,
+                    "infohash": infohash,
+                    "name": name,
+                    "flair_only": False,
+                    "wsb": need_wsb,
+                    "extras": ",".join(need),
+                }
+            )
     return items, left
 
 
@@ -600,13 +674,17 @@ def item_sizes(
     return sizes
 
 
-def estimate(items: list[dict], sizes: list[int]) -> dict:
+def estimate(items: list[dict], sizes: list[int], extras: int = 0) -> dict:
     """Total size and expected runtime of the planned items. The rates are assumptions (module
-    constants), not measurements."""
+    constants), not measurements. Each extra subreddit adds EXTRA_SCAN_COST of the scan time
+    (more raw searches and more lines to parse)."""
     per_year: dict[str, int] = {}
     for item, size in zip(items, sizes, strict=True):
         per_year[item["month"][:4]] = per_year.get(item["month"][:4], 0) + size
-    seconds = [s / 1e6 / ASSUMED_DOWNLOAD_MBPS + s / 1e6 / ASSUMED_SCAN_MBPS for s in sizes]
+    scan_cost = 1 + EXTRA_SCAN_COST * extras
+    seconds = [
+        s / 1e6 / ASSUMED_DOWNLOAD_MBPS + s / 1e6 / ASSUMED_SCAN_MBPS * scan_cost for s in sizes
+    ]
     longest = max(seconds, default=0)
     return {
         "files": len(items),
@@ -664,40 +742,61 @@ def build(
     out: Path,
     work: Path,
     *,
-    flairs: Iterable[str] = DD_FLAIRS,
+    flairs: Iterable[str] = DEFAULT_FLAIRS,
     flair_only: bool = False,
+    extras: Iterable[str] = (),
+    wsb: bool = True,
 ) -> int:
-    """Build one part file (one month, one kind). A submissions file also yields the DD-flair
-    posts and the flair value counts of the month. With `flair_only` the counts part is not
-    written. Never writes an empty or partial file."""
+    """Build the part files of one month and kind in one pass over the dump. The main subreddit
+    (`wsb`) gives the counts part and, for submissions, the flair posts and flair value counts
+    of the month; each extra subreddit gives its own counts part only. With `flair_only` the
+    counts part is not written. Never writes an empty or partial file for the main subreddit."""
+    extras = parse_extras(list(extras))
     extractor = Extractor(load_symbols(symbols))
-    status(f"WSB {month} {kind}: {len(extractor.symbols)} symbols")
+    status(f"WSB {month} {kind}: {len(extractor.symbols)} symbols, {len(extras)} extra subreddits")
     name = f"{PREFIX[kind]}_{month}.zst"
     path = download_file(infohash, name, work, http_session())
-    collector = FlairCollector(flairs) if kind == "submissions" else None
+    collector = FlairCollector(flairs) if kind == "submissions" and wsb else None
     agg = Aggregator(extractor, collector)
+    extra_aggs = {e: Aggregator(extractor) for e in extras}
     try:
-        matched = scan(agg, kind, read_chunks(path))
+        if not extras:
+            matched = {SUBREDDIT: scan(agg, kind, read_chunks(path))}
+        else:
+            routes = dict(extra_aggs)
+            if wsb:
+                routes[SUBREDDIT] = agg
+            matched = scan_routes(routes, kind, read_chunks(path))
     finally:
         shutil.rmtree(work, ignore_errors=True)  # the raw dump never stays on disk
-    frame = agg.frame()
-    status(
-        f"WSB {month} {kind}: {matched} records of the subreddit, "
-        f"{agg.mentions} mentions, {len(frame)} rows"
-    )
-    if matched == 0 and month >= FIRST_FULL_MONTH:
-        return 1  # the subreddit is in every dump from FIRST_FULL_MONTH: a zero means a bad read
+    for e, extra in extra_aggs.items():
+        status(
+            f"WSB {month} {kind} extra {e}: {matched.get(e, 0)} records, "
+            f"{extra.mentions} mentions, {len(extra.cells)} rows"
+        )
+    if wsb:
+        frame = agg.frame()
+        status(
+            f"WSB {month} {kind}: {matched[SUBREDDIT]} records of the subreddit, "
+            f"{agg.mentions} mentions, {len(frame)} rows"
+        )
+        if matched[SUBREDDIT] == 0 and month >= FIRST_FULL_MONTH:
+            return (
+                1  # the subreddit is in every dump from FIRST_FULL_MONTH: a zero means a bad read
+            )
     if collector is not None:
         summary = collector.summary()
         named = int((summary["flair"] != NO_FLAIR).sum()) if len(summary) else 0
         status(
-            f"WSB {month} flair: {collector.posts} DD-flair posts with a ticker, "
+            f"WSB {month} flair: {collector.posts} listed-flair posts with a ticker, "
             f"{len(collector.rows)} rows, {len(summary)} flair values ({named} named)"
         )
         write_parquet(collector.frame(), out, flair_part_name(month))
         write_parquet(summary, out, flair_summary_part_name(month))
-    if not flair_only:
+    if wsb and not flair_only:
         write_parquet(frame, out, part_name(month, kind))
+    for e, extra in extra_aggs.items():
+        write_parquet(extra.frame(), out, part_name(month, kind, e))
     return 0
 
 
@@ -705,45 +804,79 @@ def build(
 # Merge parts into one file per year, symbols, check
 
 
-def merge(folder: Path, spec: str, out: Path, existing: set[str], *, redo: bool = False) -> int:
-    """One wsb_counts_YYYY.parquet per year whose months (inside `spec`) all have both parts.
-    A year file already uploaded is rebuilt only with `redo`."""
-    months = month_range(spec)
-    have = {p.name for p in folder.glob("wsb_part_*.parquet")}
-    written = 0
-    for year in sorted({m[:4] for m in months}):
-        wanted = [part_name(m, k) for m in months if m[:4] == year for k in KINDS]
-        missing = [n for n in wanted if n not in have]
-        if missing:
-            status(f"WSB {year}: {len(missing)} of {len(wanted)} parts missing, no year file")
-            continue
-        if year_name(year) in existing and not redo:
-            status(f"WSB {year}: year file already uploaded, skipped")
-            continue
-        frame = combine(pd.read_parquet(folder / n) for n in wanted)
-        out.mkdir(parents=True, exist_ok=True)
-        frame.to_parquet(out / year_name(year), **PARQUET_OPTIONS)
-        status(f"WSB {year}: {len(wanted)} parts, {len(frame)} rows")
-        written += 1
-    merge_flair(folder, spec, out, existing, redo=redo)
+_PART_MONTH = re.compile(r"_part_(\d{4}-\d{2})(?:_(?:comments|submissions))?\.parquet$")
+
+
+_EXTRA_PART = re.compile(
+    r"^reddit_([a-z0-9_]+?)_part_\d{4}-\d{2}_(?:comments|submissions)\.parquet$"
+)
+
+
+def months_in_folder(folder: Path, pattern: str) -> set[str]:
+    """Months (YYYY-MM) named by the part files of `folder` that match the glob `pattern`."""
+    return {m.group(1) for p in folder.glob(pattern) if (m := _PART_MONTH.search(p.name))}
+
+
+def year_months(spec: str, present: set[str]) -> dict[str, list[str]]:
+    """{year: months} for every year the range touches. A year's months are the months of the
+    range in it plus every month of that year that has a part file, so a run over one month
+    (a redo) still rebuilds the year from all the parts in the release."""
+    wanted = set(month_range(spec)) | present
+    years = {m[:4] for m in month_range(spec)}
+    return {y: sorted(m for m in wanted if m[:4] == y) for y in sorted(years)}
+
+
+def merge(
+    folder: Path, spec: str, out: Path, *, subreddits: Iterable[str] = (), flair: bool = True
+) -> int:
+    """One wsb_counts_YYYY.parquet (and reddit_<sub>_counts_YYYY.parquet per extra subreddit)
+    for every year the range touches, built from ALL the monthly parts of that year in
+    `folder`, not only the months of the range. A year is written only when each of its months
+    has both parts. Extra subreddits with parts in `folder` are merged too. Year files are always
+    rebuilt (cheap, and never stale)."""
+    found = {
+        m.group(1)
+        for p in folder.glob("reddit_*_part_*.parquet")
+        if (m := _EXTRA_PART.match(p.name))
+    }
+    for sub in [None, *parse_extras([*subreddits, *sorted(found)])]:
+        merge_counts(folder, spec, out, sub)
+    if flair:
+        merge_flair(folder, spec, out)
     return 0
 
 
-def merge_flair(
-    folder: Path, spec: str, out: Path, existing: set[str], *, redo: bool = False
-) -> None:
-    """wsb_flair_YYYY.parquet (+ wsb_flair_summary_YYYY.parquet) per year whose months all have
-    their flair parts. A year already uploaded is rebuilt only with `redo`."""
-    months = month_range(spec)
-    for year in sorted({m[:4] for m in months}):
-        year_months = [m for m in months if m[:4] == year]
-        names = [(flair_part_name(m), flair_summary_part_name(m)) for m in year_months]
+def merge_counts(folder: Path, spec: str, out: Path, sub: str | None = None) -> int:
+    prefix = sub_prefix(sub)
+    present = months_in_folder(folder, f"{prefix}_part_*.parquet")
+    label = "WSB" if sub is None else f"WSB extra {sub}"
+    written = 0
+    for year, months in year_months(spec, present).items():
+        wanted = [part_name(m, k, sub) for m in months for k in KINDS]
+        missing = [n for n in wanted if not (folder / n).exists()]
+        if missing:
+            status(f"{label} {year}: {len(missing)} of {len(wanted)} parts missing, no year file")
+            continue
+        frame = combine(pd.read_parquet(folder / n) for n in wanted)
+        out.mkdir(parents=True, exist_ok=True)
+        frame.to_parquet(out / year_name(year, sub), **PARQUET_OPTIONS)
+        status(f"{label} {year}: {len(wanted)} parts, {len(frame)} rows")
+        written += 1
+    return written
+
+
+def merge_flair(folder: Path, spec: str, out: Path) -> None:
+    """wsb_flair_YYYY.parquet (+ wsb_flair_summary_YYYY.parquet) for every year the range
+    touches, from all the flair parts of that year in `folder`; written only when each month
+    has both its flair parts."""
+    present = months_in_folder(folder, "wsb_flair_part_*.parquet") | months_in_folder(
+        folder, "wsb_flair_summary_part_*.parquet"
+    )
+    for year, months in year_months(spec, present).items():
+        names = [(flair_part_name(m), flair_summary_part_name(m)) for m in months]
         missing = [n for pair in names for n in pair if not (folder / n).exists()]
         if missing:
             status(f"WSB flair {year}: {len(missing)} parts missing, no year file")
-            continue
-        if flair_year_name(year) in existing and not redo:
-            status(f"WSB flair {year}: year file already uploaded, skipped")
             continue
         posts = [pd.read_parquet(folder / a) for a, _ in names]
         posts = [p for p in posts if len(p)]
@@ -792,7 +925,10 @@ def check(folder: Path) -> int:
     if flair:
         flair_rows = sum(len(pd.read_parquet(f, columns=["ticker"])) for f in flair)
         status(f"WSB flair: {len(flair)} year files, {flair_rows} rows")
-    return 0 if files or flair else 1
+    extra = sorted(folder.glob("reddit_*_counts_[0-9]*.parquet"))
+    if extra:
+        status(f"WSB extra subreddits: {len(extra)} year files")
+    return 0 if files or flair or extra else 1
 
 
 def note(message: str) -> None:
@@ -809,7 +945,8 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--redo", action="store_true")
     p.add_argument("--max-gb", type=float, default=55.0, help="skip files larger than this")
     p.add_argument("--limit", type=int, default=MATRIX_LIMIT, help="most jobs in one run")
-    p.add_argument("--flair-only", action="store_true", help="only the DD-flair output")
+    p.add_argument("--flair-only", action="store_true", help="only the flair output")
+    p.add_argument("--extras", default="", help="extra subreddits, comma separated")
     p.add_argument("--estimate-only", action="store_true", help="log sizes and runtime, no matrix")
     b = sub.add_parser("build", help="download one monthly file and count it")
     b.add_argument("--month", required=True)
@@ -819,19 +956,20 @@ def _main(argv: list[str] | None = None) -> int:
     b.add_argument("--out", type=Path, required=True)
     b.add_argument("--work", type=Path, required=True, help="scratch folder, deleted afterwards")
     b.add_argument("--flair-only", action="store_true", help="skip the counts part")
-    b.add_argument("--flairs", default=",".join(DD_FLAIRS), help="comma-separated flair words")
+    b.add_argument("--flairs", default=",".join(DEFAULT_FLAIRS), help="comma-separated flair words")
+    b.add_argument("--extras", default="", help="extra subreddits, comma separated")
+    b.add_argument("--no-wsb", action="store_true", help="build the extra subreddits only")
     f = sub.add_parser("file", help="count a local dump file (.zst or plain ndjson)")
     f.add_argument("path", type=Path)
     f.add_argument("--kind", required=True, choices=KINDS)
     f.add_argument("--symbols", type=Path, required=True)
     f.add_argument("--out", type=Path, required=True, help="parquet file to write")
     f.add_argument("--flair-out", type=Path, help="submissions only: DD-flair posts parquet")
-    f.add_argument("--flairs", default=",".join(DD_FLAIRS), help="comma-separated flair words")
+    f.add_argument("--flairs", default=",".join(DEFAULT_FLAIRS), help="comma-separated flair words")
     m = sub.add_parser("merge", help="combine part files into one file per year")
     m.add_argument("folder", type=Path)
     m.add_argument("--months", required=True)
-    m.add_argument("--existing", type=Path)
-    m.add_argument("--redo", action="store_true")
+    m.add_argument("--extras", default="", help="extra subreddits, comma separated")
     m.add_argument("--out", type=Path, required=True)
     s = sub.add_parser("symbols", help="write the symbol list (broker assets + universe)")
     s.add_argument("--universe-dir", type=Path)
@@ -846,20 +984,28 @@ def _main(argv: list[str] | None = None) -> int:
         resp = session.get(DATABASE_URL, timeout=120)
         resp.raise_for_status()
         monthly, big = parse_database(resp.text)
+        extras = parse_extras(args.extras)
         items, left = plan(
-            args.months, have, monthly, big, redo=args.redo, flair_only=args.flair_only
+            args.months,
+            have,
+            monthly,
+            big,
+            redo=args.redo,
+            flair_only=args.flair_only,
+            extras=extras,
         )
         sizes = item_sizes(items, session, all_months_torrents(resp.text))
         too_big = sum(size > args.max_gb * 1e9 for size in sizes)
         kept = [(i, z) for i, z in zip(items, sizes, strict=True) if z <= args.max_gb * 1e9]
         items = [i for i, _ in kept]
-        info = estimate(items, [z for _, z in kept])
+        info = estimate(items, [z for _, z in kept], len(extras))
         later = max(len(items) - args.limit, 0)
         items = items[: args.limit]
         note(
             f"WSB plan: {len(items)} files to build, {left['uploaded']} already uploaded, "
             f"{left['no_torrent']} without a torrent, {too_big} over {args.max_gb:g} GB left out, "
-            f"{later} left for a next run (at most {args.limit} jobs per run)"
+            f"{later} left for a next run (at most {args.limit} jobs per run), "
+            f"{len(extras)} extra subreddits"
         )
         note(
             f"WSB estimate: {info['total_gb']:.0f} GB to download, longest job "
@@ -882,6 +1028,8 @@ def _main(argv: list[str] | None = None) -> int:
             args.work,
             flairs=args.flairs.split(","),
             flair_only=args.flair_only,
+            extras=parse_extras(args.extras),
+            wsb=not args.no_wsb,
         )
     if args.cmd == "file":
         collector = (
@@ -900,8 +1048,7 @@ def _main(argv: list[str] | None = None) -> int:
         status(f"WSB file: {matched} records, {agg.mentions} mentions, {len(frame)} rows")
         return 0 if matched else 1
     if args.cmd == "merge":
-        have = set(args.existing.read_text().split()) if args.existing else set()
-        return merge(args.folder, args.months, args.out, have, redo=args.redo)
+        return merge(args.folder, args.months, args.out, subreddits=parse_extras(args.extras))
     if args.cmd == "symbols":
         symbols = symbols_from_sources(args.universe_dir)
         status(f"WSB symbols: {len(symbols)} in the list")
