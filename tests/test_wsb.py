@@ -781,3 +781,96 @@ class TestExtraSubreddits:
         assert [p.name for p in out.glob("*.parquet")] == [
             "reddit_stocks_part_2021-03_submissions.parquet"
         ]
+
+
+def test_release_routing() -> None:
+    assert wsb.release_for("wsb_part_2020-01_comments.parquet") == "wsb-mentions"
+    assert wsb.release_for("wsb_symbols.txt") == "wsb-mentions"
+    assert wsb.release_for("wsb_flair_2020.parquet") == "wsb-mentions"
+    assert wsb.release_for("reddit_stocks_part_2020-01_comments.parquet") == "reddit-stocks"
+    assert wsb.release_for("reddit_stocks_counts_2020.parquet") == "reddit-stocks"
+    assert wsb.release_for("reddit_penny_stocks_counts_2020.parquet") == "reddit-penny_stocks"
+    grouped = wsb.group_by_release(
+        ["wsb_part_2020-01_comments.parquet", "reddit_options_counts_2020.parquet"]
+    )
+    assert grouped == {
+        "wsb-mentions": ["wsb_part_2020-01_comments.parquet"],
+        "reddit-options": ["reddit_options_counts_2020.parquet"],
+    }
+
+
+def test_planned_files_and_overflow_guard() -> None:
+    items = [
+        {"month": "2020-01", "kind": "submissions", "wsb": True, "extras": "stocks,options"},
+        {"month": "2020-01", "kind": "comments", "wsb": False, "extras": "stocks"},
+    ]
+    assert sorted(wsb.planned_files(items)) == sorted(
+        [
+            "wsb_part_2020-01_submissions.parquet",
+            "wsb_flair_part_2020-01.parquet",
+            "wsb_flair_summary_part_2020-01.parquet",
+            "reddit_stocks_part_2020-01_submissions.parquet",
+            "reddit_options_part_2020-01_submissions.parquet",
+            "reddit_stocks_part_2020-01_comments.parquet",
+        ]
+    )
+    existing = [f"reddit_stocks_part_2019-{i}.parquet" for i in range(1, 931)]
+    over = wsb.release_overflow(existing, items, guard=950)
+    assert over == {"reddit-stocks": 930 + 2 + wsb.YEAR_FILE_MARGIN}
+    assert wsb.release_overflow(existing[:100], items, guard=950) == {}
+    # a part already in the release is replaced, not added
+    again = wsb.release_overflow(["reddit_stocks_part_2020-01_comments.parquet"], items, guard=21)
+    assert again["reddit-stocks"] == 2 + wsb.YEAR_FILE_MARGIN
+
+
+def test_asset_names_pages_through_all_assets(monkeypatch: pytest.MonkeyPatch) -> None:
+    pages = {1: 100, 2: 100, 3: 37}
+
+    def fake_gh(args, check=True):
+        url = args[1]
+        if url.endswith("/releases/tags/reddit-x"):
+            out = json.dumps({"id": 7})
+        else:
+            page = int(url.rsplit("page=", 1)[1])
+            out = json.dumps([{"name": f"f{page}_{i}"} for i in range(pages[page])])
+        return type("R", (), {"returncode": 0, "stdout": out})()
+
+    monkeypatch.setattr(wsb, "_gh", fake_gh)
+    assert len(wsb.asset_names("o/r", "reddit-x")) == 237
+
+
+def test_asset_names_missing_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(wsb, "_gh", lambda a, check=True: type("R", (), {"returncode": 1})())
+    assert wsb.asset_names("o/r", "reddit-none") == []
+
+
+def test_upload_retries_and_routes(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    calls: list[list[str]] = []
+    state = {"fails": 2}
+
+    def fake_gh(args, check=True):
+        calls.append(args)
+        rc = 0
+        if args[:2] == ["release", "upload"] and state["fails"]:
+            state["fails"] -= 1
+            rc = 1
+        return type("R", (), {"returncode": rc, "stdout": ""})()
+
+    monkeypatch.setattr(wsb, "_gh", fake_gh)
+    monkeypatch.setattr(wsb, "release_id", lambda r, t: 1)
+    monkeypatch.setattr(wsb, "asset_names", lambda r, t: [])
+    files = [tmp_path / "wsb_part_2020-01_comments.parquet"]
+    files += [tmp_path / "reddit_stocks_part_2020-01_comments.parquet"]
+    sleeps: list[int] = []
+    done = wsb.upload_files("o/r", files, sleep=sleeps.append)
+    assert done == {"wsb-mentions": 1, "reddit-stocks": 1}
+    assert sleeps == [30, 60]
+    tags = [c[2] for c in calls if c[:2] == ["release", "upload"]]
+    assert tags == ["wsb-mentions", "wsb-mentions", "wsb-mentions", "reddit-stocks"]
+
+
+def test_upload_refuses_full_release(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.setattr(wsb, "release_id", lambda r, t: 1)
+    monkeypatch.setattr(wsb, "asset_names", lambda r, t: [f"a{i}" for i in range(1000)])
+    with pytest.raises(RuntimeError, match="1000 limit"):
+        wsb.upload_files("o/r", [tmp_path / "wsb_part_2020-01_comments.parquet"])

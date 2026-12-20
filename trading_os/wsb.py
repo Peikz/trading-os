@@ -543,6 +543,149 @@ def flair_summary_year_name(year: int | str) -> str:
     return f"wsb_flair_summary_{year}.parquet"
 
 
+# --- releases: wsb_* files live in "wsb-mentions", reddit_<sub>_* files in "reddit-<sub>" ---
+
+MAIN_RELEASE = "wsb-mentions"
+ASSET_LIMIT = 1000  # GitHub allows at most this many assets per release
+ASSET_GUARD = 950  # plan stops when a release would end up above this
+YEAR_FILE_MARGIN = 20  # room kept per release for the year files a run writes
+UPLOAD_TRIES = 4
+_EXTRA_FILE = re.compile(r"^reddit_([a-z0-9_]+?)_(?:part|counts)_")
+
+
+def release_for(name: str) -> str:
+    """Release tag a file belongs in: `reddit-<sub>` for reddit_<sub>_* files, else the main
+    `wsb-mentions` release (wsb_* files and the symbol list)."""
+    m = _EXTRA_FILE.match(name)
+    return f"reddit-{m.group(1)}" if m else MAIN_RELEASE
+
+
+def group_by_release(names: Iterable[str]) -> dict[str, list[str]]:
+    """{release tag: [file names]} for the given file names."""
+    out: dict[str, list[str]] = {}
+    for name in names:
+        out.setdefault(release_for(name), []).append(name)
+    return out
+
+
+def planned_files(items: list[dict]) -> list[str]:
+    """Names of the files the matrix items will upload (parts only, not year files)."""
+    names: list[str] = []
+    for item in items:
+        month, kind = item["month"], item["kind"]
+        if item.get("wsb", True):
+            if not item.get("flair_only"):
+                names.append(part_name(month, kind))
+            if kind == "submissions":
+                names += [flair_part_name(month), flair_summary_part_name(month)]
+        names += [part_name(month, kind, e) for e in parse_extras(item.get("extras", ""))]
+    return names
+
+
+def release_overflow(
+    existing: Iterable[str], items: list[dict], guard: int = ASSET_GUARD
+) -> dict[str, int]:
+    """{release: asset count after the run} for each release that would end above `guard`.
+    New files are counted only when not already present (a rebuild replaces its asset); a
+    margin covers the year files."""
+    have = {r: set(n) for r, n in group_by_release(existing).items()}
+    after = {r: len(n) for r, n in have.items()}
+    for release, names in group_by_release(planned_files(items)).items():
+        new = set(names) - have.get(release, set())
+        after[release] = after.get(release, 0) + len(new)
+    return {r: c + YEAR_FILE_MARGIN for r, c in after.items() if c + YEAR_FILE_MARGIN > guard}
+
+
+def _gh(args: list[str], check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(["gh", *args], capture_output=True, text=True, check=check)
+
+
+def release_id(repo: str, tag: str) -> int | None:
+    """Id of the release with this tag, None when there is none."""
+    res = _gh(["api", f"repos/{repo}/releases/tags/{tag}"], check=False)
+    return int(json.loads(res.stdout)["id"]) if res.returncode == 0 else None
+
+
+def asset_names(repo: str, tag: str) -> list[str]:
+    """ALL asset names of a release (paged by 100: `gh release view` caps the list); empty
+    when the release does not exist."""
+    rid = release_id(repo, tag)
+    if rid is None:
+        return []
+    names: list[str] = []
+    page = 1
+    while True:
+        res = _gh(["api", f"repos/{repo}/releases/{rid}/assets?per_page=100&page={page}"])
+        rows = json.loads(res.stdout)
+        names += [r["name"] for r in rows]
+        if len(rows) < 100:
+            return names
+        page += 1
+
+
+def extra_releases(repo: str) -> list[str]:
+    """Tags of the existing reddit-<sub> releases."""
+    tags: list[str] = []
+    page = 1
+    while True:
+        res = _gh(["api", f"repos/{repo}/releases?per_page=100&page={page}"])
+        rows = json.loads(res.stdout)
+        tags += [r["tag_name"] for r in rows if r["tag_name"].startswith("reddit-")]
+        if len(rows) < 100:
+            return sorted(tags)
+        page += 1
+
+
+def ensure_release(repo: str, tag: str) -> None:
+    if release_id(repo, tag) is not None:
+        return
+    sub = tag.removeprefix("reddit-")
+    _gh(
+        [
+            "release",
+            "create",
+            tag,
+            "-R",
+            repo,
+            "--title",
+            f"Mention counts r/{sub}",
+            "--notes",
+            "Per ticker and UTC day: parts per month and kind, one file per year.",
+        ]
+    )
+
+
+def upload_files(
+    repo: str, files: list[Path], *, sleep=None, tries: int = UPLOAD_TRIES
+) -> dict[str, int]:
+    """Upload each file to its own release (created when missing), --clobber, retrying with
+    backoff. Fails (counts only) when a release has no room for the new files."""
+    import time
+
+    sleep = sleep or time.sleep
+    uploaded: dict[str, int] = {}
+    for tag, group in group_by_release(f.name for f in files).items():
+        ensure_release(repo, tag)
+        have = set(asset_names(repo, tag))
+        new = len(set(group) - have)
+        if len(have) + new > ASSET_LIMIT:
+            raise RuntimeError(
+                f"release {tag} has {len(have)} assets, {new} new files would pass the "
+                f"{ASSET_LIMIT} limit"
+            )
+        paths = [str(f) for f in files if f.name in set(group)]
+        for attempt in range(1, tries + 1):
+            res = _gh(["release", "upload", tag, *paths, "-R", repo, "--clobber"], check=False)
+            if res.returncode == 0:
+                break
+            status(f"WSB upload to {tag}: attempt {attempt} of {tries} failed")
+            if attempt == tries:
+                raise RuntimeError(f"upload of {len(paths)} files to {tag} failed")
+            sleep(15 * 2**attempt)
+        uploaded[tag] = len(paths)
+    return uploaded
+
+
 def plan(
     spec: str,
     existing: set[str],
@@ -948,6 +1091,18 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--flair-only", action="store_true", help="only the flair output")
     p.add_argument("--extras", default="", help="extra subreddits, comma separated")
     p.add_argument("--estimate-only", action="store_true", help="log sizes and runtime, no matrix")
+    p.add_argument("--guard", type=int, default=ASSET_GUARD, help="most assets a release may reach")
+    a = sub.add_parser("assets", help="write the asset names of all relevant releases")
+    a.add_argument("--repo", required=True)
+    a.add_argument("--extras", default="", help="extra subreddits (empty: every reddit-* release)")
+    a.add_argument("--out", type=Path, required=True)
+    d = sub.add_parser("download", help="download parts or year files of all releases")
+    d.add_argument("--repo", required=True)
+    d.add_argument("--what", choices=["parts", "years"], required=True)
+    d.add_argument("--out", type=Path, required=True)
+    u = sub.add_parser("upload", help="upload files, each to its own release")
+    u.add_argument("--repo", required=True)
+    u.add_argument("files", type=Path, nargs="+")
     b = sub.add_parser("build", help="download one monthly file and count it")
     b.add_argument("--month", required=True)
     b.add_argument("--kind", required=True, choices=KINDS)
@@ -1015,8 +1170,46 @@ def _main(argv: list[str] | None = None) -> int:
         )
         for year, gb in info["per_year_gb"].items():
             note(f"WSB estimate {year}: {gb:.0f} GB")
+        over = release_overflow(have, items, args.guard)
+        for tag, count in over.items():
+            note(f"WSB guard: release {tag} would reach {count} assets (limit {args.guard})")
+        if over and not args.estimate_only:
+            return 1
         matrix = {"include": [] if args.estimate_only else items}
         print(json.dumps(matrix))
+        return 0
+    if args.cmd == "assets":
+        tags = [MAIN_RELEASE] + [f"reddit-{e}" for e in parse_extras(args.extras)]
+        if not args.extras.strip():
+            tags = [MAIN_RELEASE, *extra_releases(args.repo)]
+        names: list[str] = []
+        for tag in tags:
+            found = asset_names(args.repo, tag)
+            note(f"WSB release {tag}: {len(found)} assets")
+            names += found
+        args.out.write_text("\n".join(names) + "\n", encoding="utf-8")
+        return 0
+    if args.cmd == "download":
+        args.out.mkdir(parents=True, exist_ok=True)
+        if args.what == "parts":
+            main_pats = ["wsb_part_*", "wsb_flair_part_*", "wsb_flair_summary_part_*"]
+            sub_pat = "reddit_*_part_*.parquet"
+        else:
+            main_pats = ["wsb_counts_*.parquet", "wsb_flair_[0-9]*.parquet"]
+            sub_pat = "reddit_*_counts_*.parquet"
+        for tag in [MAIN_RELEASE, *extra_releases(args.repo)]:
+            pats = main_pats if tag == MAIN_RELEASE else [sub_pat]
+            flags = [x for pat in pats for x in ("-p", pat)]
+            res = _gh(
+                ["release", "download", tag, "-R", args.repo, "-D", str(args.out), *flags],
+                check=False,
+            )
+            note(f"WSB download {tag}: {'ok' if res.returncode == 0 else 'nothing'}")
+        return 0
+    if args.cmd == "upload":
+        done = upload_files(args.repo, [f for f in args.files if f.is_file()])
+        for tag, count in done.items():
+            note(f"WSB uploaded: {count} files to {tag}")
         return 0
     if args.cmd == "build":
         return build(
