@@ -21,6 +21,10 @@
 # keep their meaning). Empty = as before. A month is rebuilt when the wsb part or any extra
 # part is missing (or "redo"). Year files are always rebuilt from ALL monthly parts of that
 # year in the release (not only the months of this run), written only if no part is missing.
+# Release layout (1,000 assets per release at most): wsb_* files and the symbol list go to
+# "wsb-mentions", reddit_<sub>_* files of each extra subreddit to its own release "reddit-<sub>"
+# (created when missing). Asset lists are paged through the REST API; plan stops, counts only,
+# when a release would pass 950 assets; uploads retry with backoff.
 # "estimate_only" logs file sizes and expected runtime from the torrent files and stops; it
 # downloads no dump. Manual runs only. This repo is public: counts only, no text, no user names.
 
@@ -110,7 +114,7 @@ jobs:
           REPO="${{ github.repository_owner }}/trading-os-data"
           : > existing.txt
           if [ "$ESTIMATE_ONLY" != "true" ] || [ "$FLAIR_ONLY" = "true" ]; then
-            gh release view wsb-mentions -R "$REPO" --json assets -q '.assets[].name' > existing.txt
+            uv run --frozen --no-dev python -m trading_os.wsb assets --repo "$REPO" --extras "$EXTRAS" --out existing.txt
           fi
           flags="--max-gb $MAX_GB"
           [ "$REDO" = "true" ] && flags="$flags --redo"
@@ -175,7 +179,7 @@ jobs:
           GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
         run: |
           REPO="${{ github.repository_owner }}/trading-os-data"
-          gh release upload wsb-mentions out/*.parquet -R "$REPO" --clobber
+          uv run --frozen --no-dev python -m trading_os.wsb upload --repo "$REPO" out/*.parquet
           echo "uploaded: $(ls out | wc -l) file"
 
   merge:
@@ -198,10 +202,10 @@ jobs:
           REPO="${{ github.repository_owner }}/trading-os-data"
           mkdir -p parts
           # every monthly part in the release, so a year file never covers only this run's months
-          gh release download wsb-mentions -R "$REPO" -D parts -p 'wsb_part_*.parquet' -p 'wsb_flair_part_*.parquet' -p 'wsb_flair_summary_part_*.parquet' -p 'reddit_*_part_*.parquet' || echo "no parts in the release"
+          uv run --frozen --no-dev python -m trading_os.wsb download --repo "$REPO" --what parts --out parts
           uv run --frozen --no-dev python -m trading_os.wsb merge parts --months "$MONTHS" --extras "$EXTRAS" --out years
           if ls years/*.parquet >/dev/null 2>&1; then
-            gh release upload wsb-mentions years/*.parquet -R "$REPO" --clobber
+            uv run --frozen --no-dev python -m trading_os.wsb upload --repo "$REPO" years/*.parquet
             echo "uploaded: $(ls years | wc -l) year files"
           fi
       - name: Check the released files
@@ -209,6 +213,5 @@ jobs:
           GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
         run: |
           REPO="${{ github.repository_owner }}/trading-os-data"
-          mkdir -p released
-          gh release download wsb-mentions -R "$REPO" -D released -p 'wsb_counts_*.parquet' -p 'wsb_flair_[0-9]*.parquet' -p 'reddit_*_counts_*.parquet' || echo "no year files in the release"
+          uv run --frozen --no-dev python -m trading_os.wsb download --repo "$REPO" --what years --out released
           uv run --frozen --no-dev python -m trading_os.wsb check released
