@@ -111,3 +111,27 @@ export function plain(label: string): { text: string; title?: string } {
 export function stripIcons(text: string): string {
   return text.replace(/^[\p{Extended_Pictographic}️‍\s]+/u, "").trim();
 }
+
+/** The setups' names by scan key, as the pushes write them (trading_os.notify.SCAN_LABELS). */
+const SETUPS: Record<string, string> = {
+  ep_pm: "EP-PM", ep_day: "EP-Day", ep_close: "EP close", ep_am: "EP 10:30", ep_ah: "EP-AH",
+  ep9m: "EP9M", ep9m_early: "EP9M early", ep9m_pace: "EP9M pace", ep9m_avwap: "EP9M AVWAP",
+  watchlist_gappers: "Watchlist gappers", pivot_watch: "BO pivot", breakout_watch: "BO-Watch",
+  breakout_trigger: "Breakout", mb_up: "MB up", mb_down: "MB down",
+  parabolic_short: "Parabolic short", parabolic_long: "Parabolic long",
+  exhaustion_gap: "Exhaustion gap (test)", qm_gainers: "QM gainers", growth_bucket_1: "Growth 1",
+  growth_bucket_2: "Growth 2", tight_bases: "Tight bases", luk_flush: "Luk flush",
+  luk_pullback: "Luk pullback", ma_surf: "MA-surf", vcp: "VCP", minervini_tt: "Trend Template",
+};
+
+/** A setup as you know it: "ep_day" is "EP-Day"; a name that is no scan key stays as typed. */
+export const setupName = (key: string): string => SETUPS[key] ?? key;
+
+const RULES: Record<string, string> = {
+  hold: "Hold, then sell at the close",
+  trail_ma20: "Out on a close under the 20-day line",
+  cover_ma20: "Cover on a close over the 20-day line",
+};
+
+/** An exit rule in words instead of its code name. */
+export const ruleName = (rule: string): string => RULES[rule] ?? rule;

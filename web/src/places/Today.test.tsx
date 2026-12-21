@@ -109,10 +109,11 @@ describe("Today", () => {
     expect(await within(nums).findByText("1,000")).toBeInTheDocument(); // shares, from the ticket
     expect(within(nums).getByText("Buy at")).toBeInTheDocument();
     expect(within(nums).getByText("9.00")).toBeInTheDocument();
+    expect(within(nums).getByText("$1,000")).toBeInTheDocument(); // the risk, without opening anything
+    expect(within(queue).getByText("MA-surf")).toBeInTheDocument(); // each row names its setup
     // the why, the facts and the Saxo order are behind "Why and facts"
     expect(screen.queryByLabelText("Why A+")).not.toBeInTheDocument();
     fireEvent.click(within(plan).getByRole("button", { name: "Why and facts" }));
-    expect(within(plan).getByText("Risk $1,000")).toBeInTheDocument();
     expect(within(plan).getByText("Buy 1000 · Market · Day · stop loss 9.00 GTC")).toBeInTheDocument();
     const why = screen.getByLabelText("Why A+");
     expect(why).toHaveTextContent("5 quality points");
@@ -283,17 +284,17 @@ describe("Today, the scan runs of the day", () => {
     ],
   };
 
-  it("shows a chip per run with its times and hit count, and asks for the run picked", async () => {
+  it("lists each run with its times and hit count in the Run menu, and asks for the run picked", async () => {
     routes([row(B, "A+", { runs: ["am", "mid"] }), row(A, "A", { runs: ["mid"] })], {
       "GET /api/today-runs": runs,
       "GET /api/today?scope=graded&run=2026-11-18_mid": { scope: "graded", rows: [row(A, "A", { runs: ["mid"] })], hidden_c: 0, total: 1, next_scan: NEXT },
     });
     render(<Today />);
-    const picker = await screen.findByRole("group", { name: "Scan run" });
-    expect(within(picker).getByRole("button", { name: /All today/ })).toHaveAttribute("aria-pressed", "true");
-    const mid = within(picker).getByRole("button", { name: /12:00.*12:03 NY · 18:03 CPH/ });
+    fireEvent.click(await screen.findByRole("button", { name: /^Run.*All today/ }));
+    expect(screen.getByRole("option", { name: /All today/ })).toHaveAttribute("aria-selected", "true");
+    const mid = screen.getByRole("option", { name: /12:00.*12:03 NY · 18:03 CPH/ });
     expect(urls().some((u) => u.includes("run=all"))).toBe(true);
-    expect(await screen.findByText("10:15 · 12:00")).toBeInTheDocument(); // the stock found in both runs
+    expect(await screen.findByTitle("Found in: 10:15 · 12:00")).toBeInTheDocument(); // the stock found in both runs
     fireEvent.click(mid);
     await waitFor(() => expect(urls().some((u) => u.includes("run=2026-11-18_mid"))).toBe(true));
     expect(await screen.findByText("1 setup to act on · 1 position · 1 on watch")).toBeInTheDocument();

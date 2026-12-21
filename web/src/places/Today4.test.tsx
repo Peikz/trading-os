@@ -124,7 +124,7 @@ describe("Today's view", () => {
     expect(await screen.findByText("1 stock · Leaders")).toBeInTheDocument();
     expect(urls().some((u) => u.includes("scope=watchlists") && u.includes("wl=Leaders"))).toBe(true);
     // the run picker is for scans; a watchlist has none
-    expect(screen.queryByRole("group", { name: "Scan run" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Run/ })).not.toBeInTheDocument();
   });
 
   it("reaches an earlier day's run from the picker", async () => {
@@ -132,12 +132,11 @@ describe("Today's view", () => {
       "GET /api/today?scope=graded&run=2026-11-18_eod": { scope: "graded", rows: [row(D, "A")], hidden_c: 0, total: 1, next_scan: null },
     });
     render(<Today />);
-    const picker = await screen.findByRole("group", { name: "Scan run" });
-    fireEvent.click(await within(picker).findByRole("button", { name: /Earlier/ }));
-    fireEvent.click(screen.getByRole("option", { name: "2026-11-18 · eod" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Run/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "2026-11-18 · eod" }));
     await waitFor(() => expect(urls().some((u) => u.includes("run=2026-11-18_eod"))).toBe(true));
     expect(await screen.findByLabelText(`${D} plan`)).toBeInTheDocument();
-    expect(within(picker).getByRole("button", { name: /Earlier run/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /^Run.*2026-11-18 · eod/ })).toBeInTheDocument();
   });
 
   it("flips through a screen's stocks from a hash link, and says where they came from", async () => {

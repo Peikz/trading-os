@@ -10,9 +10,10 @@ import { RCurve } from "../../components/RCurve";
 import { TradeChart } from "../../components/TradeChart";
 import { Metric, sortedRows, Table, tableCsv } from "../../components/Table";
 import { download, signed, usd } from "../../format";
+import { setupName } from "../../plain";
 import { stockLink } from "../../routes";
 import { Icon } from "../../ui/Icon";
-import { PHONE, useMedia } from "../../ui/kit";
+import { About, PHONE, useMedia } from "../../ui/kit";
 
 const num = (v: unknown): number | null => (typeof v === "number" ? v : null);
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -80,7 +81,7 @@ function TradeDetail({
           <RValue v={trade.r_multiple} />
         </Fact>
         <Fact label="P&L">{usd(num(trade.pnl))}</Fact>
-        <Fact label="Setup">{text(trade.setup) || "–"}</Fact>
+        <Fact label="Setup">{setupName(text(trade.setup)) || "–"}</Fact>
         <Fact label="Entry">{price(trade.entry_avg)}</Fact>
         <Fact label="Exit">{price(trade.exit_avg)}</Fact>
         <Fact label="Shares">{num(trade.quantity)?.toLocaleString("en-US") ?? "–"}</Fact>
@@ -209,7 +210,7 @@ export function Trades() {
                     >
                       <td>{dayOf(t.exit_date)}</td>
                       <td className="tk">{text(t.ticker)}</td>
-                      <td className="setup">{text(t.setup) || "–"}</td>
+                      <td className="setup">{setupName(text(t.setup)) || "–"}</td>
                       <td>
                         <RValue v={t.r_multiple} />
                       </td>
@@ -224,7 +225,7 @@ export function Trades() {
               </tbody>
             </table>
           </div>
-          <p className="muted hint">{data.caption}</p>
+          <About label="What the columns mean">{data.caption}</About>
           {data.by_conviction.length > 0 && (
             <details>
               <summary>By conviction (1 small · 2 normal · 3 high)</summary>

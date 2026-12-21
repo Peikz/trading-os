@@ -1,5 +1,5 @@
 import type { PositionCard } from "../../api";
-import { holdDay, nextScanBits, reasonShort, whenOf } from "./model";
+import { holdDay, nextScanBits, reasonShort, setupOf, titleLine, whenOf } from "./model";
 
 const pos = (extra: Partial<PositionCard> = {}): PositionCard => ({
   ticker: "ABCD", setup: "EP", direction: "long", shares: 10, entry_date: "2026-11-09", entry: 10,
@@ -23,6 +23,18 @@ describe("the calm layout's short lines", () => {
     expect(holdDay(pos({ facts: ["Day 6 of 21: hold"] }))).toEqual({ day: 6, of: 21 });
     // Mon 9 Nov to Fri 13 Nov: the fifth day
     expect(holdDay(pos(), new Date("2026-11-13T15:00:00"))).toEqual({ day: 5, of: 21 });
+  });
+
+  it("says when setups and stocks differ, so the counts on the page agree", () => {
+    expect(titleLine(5, 1, 0, 4)).toBe("5 setups in 4 stocks to act on · 1 position · 0 on watch");
+    expect(titleLine(2, 0, 0, 1)).toBe("2 setups in 1 stock to act on · 0 positions · 0 on watch");
+    expect(titleLine(2, 0, 0, 2)).toBe("2 setups to act on · 0 positions · 0 on watch");
+  });
+
+  it("names the setup of a hit, not of a watched stock", () => {
+    const row = { ticker: "ABCD", scan: "x", scan_label: "EP-AH", grade: "A", run_label: "r", run_slot: "am", facts: [], stats: [], levels: {} };
+    expect(setupOf({ key: "k", kind: "act", ticker: "ABCD", row })).toBe("EP-AH");
+    expect(setupOf({ key: "k", kind: "watch", ticker: "ABCD", row })).toBe("");
   });
 
   it("writes the buy time on one line", () => {

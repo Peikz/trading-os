@@ -11,6 +11,7 @@ import { IconText } from "../components/IconText";
 import { plain, stripIcons } from "../plain";
 import { ApiTableView } from "../components/Table";
 import { LAYOUT, T } from "../components/chartTheme";
+import { About } from "../ui/kit";
 import { Treemap, type TreeItem } from "./market/Treemap";
 
 const PERIODS: [string, string, number][] = [["Today", "1D", 3], ["1 week", "1W", 6], ["1 month", "1M", 12], ["3 months", "3M", 20]];
@@ -58,7 +59,7 @@ export function Market({ tab = "overview" }: { tab?: string }) {
             table={data.ibd}
             empty="Needs SPY's daily bars (data/market/spy_daily_seed.parquet)."
           />
-          <p className="muted">{data.ibd_caption}</p>
+          <About label="How the IBD state works">{data.ibd_caption}</About>
         </section>
       )}
       {tab === "heat" &&
@@ -76,7 +77,7 @@ export function Market({ tab = "overview" }: { tab?: string }) {
               ))}
             </div>
             <ApiTableView label="Setups at this heat" table={heat.table} />
-            <p className="muted">{heat.caption}</p>
+            <About label="How to read this table">{heat.caption}</About>
           </section>
         ) : (
           <p className="muted">No heat statistics yet (data/grading/heat_stats.json).</p>
@@ -125,7 +126,7 @@ export function Market({ tab = "overview" }: { tab?: string }) {
                   <ApiTableView label="Climbing most" table={data.industries.climbing} />
                 </div>
               </div>
-              <p className="muted">{data.industries.caption}</p>
+              <About label="How industries are ranked">{data.industries.caption}</About>
             </section>
           )}
         </>
@@ -200,8 +201,20 @@ function Heatmap({ data, onPeriod }: { data: MarketPage; onPeriod: (period: stri
       </div>
       <Treemap items={items} period={meta[1]} scale={meta[2]} />
       <ApiTableView label="Indexes, sectors and themes" table={table} />
-      <p className="muted">{data.sector_caption}</p>
+      <SectorNote text={data.sector_caption ?? ""} />
     </section>
+  );
+}
+
+/** Where the sector numbers come from stays in view; what the quadrants mean folds away. */
+function SectorNote({ text }: { text: string }) {
+  const at = text.indexOf(". Quadrant:");
+  if (at < 0) return <p className="muted">{text}</p>;
+  return (
+    <>
+      <p className="muted">Sector data: {text.slice(0, at)}</p>
+      <About label="What the quadrants mean">{text.slice(at + 2)}</About>
+    </>
   );
 }
 

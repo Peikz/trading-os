@@ -84,7 +84,7 @@ describe("Journal", () => {
     // The totals are shown once, on the Positions cards, not again above the journal table
     expect(await screen.findByText("$910 · 0.9%")).toBeInTheDocument();
     expect(screen.getAllByText("At risk to stops")).toHaveLength(1);
-    expect(screen.getByLabelText("What each plan says")).toHaveTextContent("hold");
+    expect(screen.getByLabelText("What each plan says")).toHaveTextContent("Hold, then sell at the close");
   });
 
   it("logs a fill", async () => {
@@ -155,7 +155,7 @@ describe("Journal", () => {
     expect(screen.getByText("100%")).toBeInTheDocument();
     expect(screen.getByTestId("curve")).toHaveTextContent("1");
     // The detail pane: the chart with the fills, the facts and the grading form
-    expect(await screen.findByLabelText(`${A} trade`)).toHaveTextContent("ep_day");
+    expect(await screen.findByLabelText(`${A} trade`)).toHaveTextContent("EP-Day");
     expect(await screen.findByTestId("trade-chart")).toHaveTextContent("2 bars, 1 fills");
     expect(await screen.findByLabelText("Grading form")).toHaveTextContent(`${A} trade`);
     expect(screen.getByRole("radiogroup", { name: "Conviction" })).toBeInTheDocument();

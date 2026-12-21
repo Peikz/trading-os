@@ -126,7 +126,8 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
       if (!s || s.key !== key) return { key, down: !words };
       return s.down === !words ? { key, down: words } : null;
     });
-  const listLabel = list?.label ?? catalog?.find((l) => l.id === listId)?.label ?? "List";
+  const loadingList = list === null && !listError;
+  const listLabel = list?.label ?? catalog?.find((l) => l.id === listId)?.label ?? (loadingList ? "Loading…" : "List");
   const position = rows.length ? (at >= 0 ? `${listLabel} · ${at + 1} of ${rows.length}` : `${listLabel} · ${rows.length}`) : listLabel;
   const picker = (
     <ListPicker
@@ -219,7 +220,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
     <div className={`ws-chart${fresh ? "" : " stale"}`}>
       {error && <p className="error ws-note">{error}</p>}
       {listError && <p className="error ws-note">{listError}</p>}
-      {!symbol && !error && <p className="muted ws-empty">Pick a stock from the list, or press / to search.</p>}
+      {!symbol && !error && <p className="muted ws-empty">{loadingList ? "Loading the list…" : "Pick a stock from the list, or press / to search."}</p>}
       {data && data.candles.length > 0 && (
         <DrawChart data={data} height="fill" markerText={false} tool={toolsOn ? tool : "none"} onDraw={draw} onMove={move} onErase={erase} />
       )}
@@ -256,7 +257,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
             {picker}
             <ListFilter value={filter} onChange={setFilter} />
           </div>
-          <PhoneList rows={rows} symbol={symbol} onPick={pick} filtered={filter.trim() !== ""} />
+          <PhoneList rows={rows} symbol={symbol} onPick={pick} filtered={filter.trim() !== ""} loading={loadingList} />
         </Sheet>
       </div>
     );
@@ -286,6 +287,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
               label={listLabel}
               hidden={view.hidden}
               filtered={filter.trim() !== ""}
+              loading={loadingList}
             />
           </aside>
         )}

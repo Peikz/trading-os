@@ -18,15 +18,6 @@
 .more-top:hover:not(:disabled), .more-top.on { background: var(--line-2); color: var(--text); border: 0; }
 
 /* Run picker (Today) */
-.run-picker { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 var(--s1); }
-.run-chip {
-  flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; min-height: 44px; padding: 4px 10px;
-  border-radius: var(--r-sm); background: var(--bg-1); border-color: var(--line);
-}
-.run-chip[aria-pressed="true"] { background: var(--accent-tint); border-color: var(--accent); color: var(--accent-text); }
-.run-chip .run-top { display: flex; gap: var(--s1); align-items: baseline; font-size: 12px; }
-.run-chip .run-count { color: var(--text-2); }
-.run-chip .run-sub { font-size: 12px; color: var(--text-2); font-weight: 400; }
 .from-runs { display: block; font-size: 12px; color: var(--text-3); line-height: 1.2; }
 .queue .setup { display: flex; flex-direction: column; min-width: 0; }
 
@@ -206,9 +197,7 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
   .filter-bar > .grow { display: none; }
   .view-tabs { display: none; }
   .sc-body, .sc-main { display: block; overflow: visible; }
-  .run-picker { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
-  .run-chip { flex: none; }
-  .stock-search { display: none; }
+    .stock-search { display: none; }
   .show-chips { flex-wrap: wrap; }
   .chip-toggle { min-height: 44px; padding: 0 12px; }
   .list-filter { min-height: 44px; }
@@ -217,10 +206,7 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
   .tm-tile { position: static; left: auto !important; top: auto !important; width: auto !important; height: 56px !important; min-height: 56px; padding: 4px 8px; justify-content: center; }
   .tm-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .tm-group { display: none; }
-  .chart-legend { font-size: 12px; line-height: 1.25; }
   .chart-legend .ohl { display: none; }
-  .chart-legend > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .chart-legend > div ~ div { display: inline-block; margin-right: 8px; max-width: 100%; }
   .dtable-wrap { overflow-x: auto; }
 }
 

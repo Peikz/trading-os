@@ -24,6 +24,7 @@ test("log a fill: the entry opens a position", async ({ page, request }) => {
   expect(after.totals.positions).toBeGreaterThanOrEqual(before.totals.positions); // new, or added to
   // The journal's own totals, under the position cards
   await expect(page.locator(".metric", { hasText: "Open positions" }).last()).toContainText(String(after.totals.positions));
+  await page.getByText("All columns and what each plan says").click();
   await expect(page.getByRole("table", { name: "Open positions" })).toContainText(t);
 });
 

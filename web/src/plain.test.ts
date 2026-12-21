@@ -1,4 +1,4 @@
-import { plain, stripIcons } from "./plain";
+import { plain, ruleName, setupName, stripIcons } from "./plain";
 
 describe("plain words", () => {
   it("names a label in plain words and keeps the term in the tooltip", () => {
@@ -7,6 +7,12 @@ describe("plain words", () => {
     expect(plain("open_pnl")).toEqual({ text: "Open P&L", title: "open_pnl" });
     expect(plain("some_new_column")).toEqual({ text: "Some new column", title: "some_new_column" });
     expect(plain("Ticker")).toEqual({ text: "Ticker" });
+  });
+
+  it("names setups and exit rules in words, and leaves your own names alone", () => {
+    expect(setupName("ep_day")).toBe("EP-Day");
+    expect(setupName("My own setup")).toBe("My own setup");
+    expect(ruleName("trail_ma20")).toBe("Out on a close under the 20-day line");
   });
 
   it("drops the icons the package puts in front of a line", () => {

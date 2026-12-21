@@ -139,6 +139,9 @@ export function ColumnsMenu({ hidden, onToggle }: { hidden: ListColumn[]; onTogg
   );
 }
 
+const emptyWords = (loading: boolean, filtered: boolean) =>
+  loading ? "Loading the list…" : filtered ? "No stock in this list matches." : "Nothing on this list.";
+
 export function WatchTable({
   rows,
   symbol,
@@ -148,6 +151,7 @@ export function WatchTable({
   label,
   hidden = [],
   filtered = false,
+  loading = false,
 }: {
   rows: ChartListRow[];
   symbol: string;
@@ -157,6 +161,8 @@ export function WatchTable({
   label: string;
   hidden?: ListColumn[];
   filtered?: boolean;
+  /** The list is still on its way: say so, not "nothing" */
+  loading?: boolean;
 }) {
   const sparks = useSparks(rows.map((r) => r.ticker));
   const box = useKeepInView(symbol);
@@ -220,7 +226,7 @@ export function WatchTable({
           })}
         </tbody>
       </table>
-      {rows.length === 0 && <p className="muted ws-empty">{filtered ? "No stock in this list matches." : "Nothing on this list."}</p>}
+      {rows.length === 0 && <p className="muted ws-empty">{emptyWords(loading, filtered)}</p>}
     </div>
   );
 }
@@ -231,11 +237,14 @@ export function PhoneList({
   symbol,
   onPick,
   filtered = false,
+  loading = false,
 }: {
   rows: ChartListRow[];
   symbol: string;
   onPick: (t: string) => void;
   filtered?: boolean;
+  /** The list is still on its way: say so, not "nothing" */
+  loading?: boolean;
 }) {
   const sparks = useSparks(rows.map((r) => r.ticker));
   const box = useKeepInView(symbol);
@@ -262,7 +271,7 @@ export function PhoneList({
           );
         })}
       </ul>
-      {rows.length === 0 && <p className="muted ws-empty">{filtered ? "No stock in this list matches." : "Nothing on this list."}</p>}
+      {rows.length === 0 && <p className="muted ws-empty">{emptyWords(loading, filtered)}</p>}
     </div>
   );
 }

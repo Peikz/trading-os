@@ -386,10 +386,11 @@ button.link.queue-note { color: var(--accent-text); margin: 2px 0 var(--s1); }
   position: relative; width: 100%; background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--r); overflow: hidden;
 }
-.chart-legend { position: absolute; top: 10px; left: 12px; z-index: 2; font-size: 12px; pointer-events: none; }
+/* The legend has its own line, so it never covers the candles; the plot takes the rest */
+.chart.with-legend { display: flex; flex-direction: column; }
+.chart-plot { flex: 1 1 0; min-height: 0; position: relative; }
+.chart-legend { flex: none; display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 8px 12px 6px; font-size: 12px; line-height: 1.3; }
 .chart-legend .ohlc { color: var(--text-2); }
-/* Stay inside the plot: the right price axis is ~64 px wide */
-.chart-legend { max-width: calc(100% - 76px); }
 .chart.tool-draw, .chart.tool-erase { cursor: crosshair; }
 .chart.tool-move { cursor: grab; touch-action: none; }
 .strip {

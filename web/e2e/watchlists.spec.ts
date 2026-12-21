@@ -73,7 +73,7 @@ test("Positions: a card per open position with its stop", async ({ page, request
   const first = data.cards[0];
   const card = page.getByLabel(`${first.ticker} position`);
   await expect(card).toContainText(first.stop === null ? "no stop" : `stop ${first.stop.toFixed(2)}`);
-  await card.getByRole("link", { name: "Full chart" }).click();
+  await card.getByRole("link", { name: "Open on Chart" }).click();
   await expect(page.locator(".ws-bar .ticker")).toHaveText(first.ticker);
   await page.waitForLoadState("networkidle");
 });

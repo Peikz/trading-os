@@ -1,6 +1,7 @@
 // The focus chart: TradingView's Lightweight Charts (Apache-2.0). Candles, volume in its own
 // band, the picked indicator lines, the plan's levels as labelled price lines (Entry, Stop,
-// Pivot), and a legend top left (O H L C and each indicator's value) following the crosshair.
+// Pivot), and a legend on its own line above the plot (O H L C and each indicator's value)
+// following the crosshair.
 // Colours: the calm palette (chartTheme).
 import {
   type AutoscaleInfo,
@@ -63,7 +64,6 @@ export function CandleChart({ bars, levels, title, height = 520, showBars = 130 
     const el = box.current;
     if (!el || bars.candles.length === 0) return;
     const chart: IChartApi = createChart(el, {
-      height,
       autoSize: true,
       ...LAYOUT,
       crosshair: { mode: CrosshairMode.Normal },
@@ -151,7 +151,7 @@ export function CandleChart({ bars, levels, title, height = 520, showBars = 130 
     );
   }
   return (
-    <div className="chart" style={{ height }}>
+    <div className="chart with-legend" style={{ height }}>
       <div className="chart-legend">
         <div>
           {title && <b>{title} </b>}
@@ -176,7 +176,7 @@ export function CandleChart({ bars, levels, title, height = 520, showBars = 130 
           </div>
         ))}
       </div>
-      <div ref={box} style={{ position: "absolute", inset: 0 }} data-testid="chart-canvas" />
+      <div ref={box} className="chart-plot" data-testid="chart-canvas" />
     </div>
   );
 }

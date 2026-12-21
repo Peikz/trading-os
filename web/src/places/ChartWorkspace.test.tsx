@@ -83,6 +83,16 @@ describe("ChartWorkspace", () => {
     expect(screen.getByText("Today's hits · 1 of 3")).toBeInTheDocument();
   });
 
+  it("says the list is loading, not that it is empty, until it has come", async () => {
+    routes();
+    render(<ChartWorkspace params={new URLSearchParams()} />);
+    expect(screen.getAllByText("Loading the list…").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Nothing on this list.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Pick a stock from the list/)).not.toBeInTheDocument();
+    expect(await screen.findByTestId("chart")).toBeInTheDocument();
+    expect(screen.queryByText("Loading the list…")).not.toBeInTheDocument();
+  });
+
   it("steps through the list with the arrow keys and J/K, and the chart follows without a reload", async () => {
     const calls = routes();
     render(<ChartWorkspace params={new URLSearchParams({ s: A, list: "hits" })} />);

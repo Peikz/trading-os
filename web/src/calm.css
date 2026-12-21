@@ -2,15 +2,12 @@
    Type: 12 px small, 13 px body, 15 px titles, 22 px numbers, 28 px ticker; weights 400 / 600 / 700.
    Spacing on 4 / 8 px: rows 56, buttons 44, gaps 8 / 16 / 24. */
 
-/* The market on one thin line */
-.market-line {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px;
-  min-height: 40px; padding: 8px 0; margin-bottom: var(--s2);
-  border-bottom: 1px solid var(--border); color: var(--text-2);
-}
+/* One control row: run, list, counts, the market's reasons, the next scan, the view */
+.today-head { align-items: center; gap: 8px 16px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.today-head > .popover-wrap + .popover-wrap { margin-left: -8px; }
+.market-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; color: var(--text-2); font-size: 12px; }
 .market-line .word { display: inline-flex; align-items: center; gap: 8px; color: var(--text-1); font-weight: 600; }
-.market-line .reason::before { content: "·"; margin-right: 16px; color: var(--text-3); }
-.market-line .grow { flex: 1 1 0; }
+.market-line .reason::after { content: "·"; margin-left: 16px; color: var(--text-3); }
 .market-line .next { color: var(--text-2); }
 
 .calm-grid { display: grid; grid-template-columns: 272px minmax(0, 1fr) 296px; gap: var(--s3); align-items: start; }
@@ -25,22 +22,22 @@
 .calm .queue-col > div + div { margin-top: var(--s2); }
 .calm .queue { gap: 2px; }
 .calm .queue button {
-  min-height: 56px; padding: 0 8px; border-radius: var(--r);
-  border: 0; box-shadow: none;
+  min-height: 56px; height: auto; padding: 8px; border-radius: var(--r);
+  border: 0; box-shadow: none; white-space: normal;
   display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; grid-template-rows: auto auto;
   column-gap: 12px; row-gap: 0; align-content: center; justify-content: stretch; text-align: left;
 }
 .calm .queue button:hover:not(:disabled) { background: var(--bg-1); }
 .calm .queue button.active, .calm .queue button[aria-current="true"] {
-  background: var(--accent-tint); box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--accent);
 }
 .calm .queue .badge { grid-row: 1 / 3; align-self: center; min-width: 32px; height: 24px; }
 .calm .queue .tk { grid-column: 2; grid-row: 1; align-self: end; min-width: 0; font-size: 14px; font-weight: 600; }
 .calm .queue .setup {
   grid-column: 2; grid-row: 2; align-self: start; display: block; flex: none;
-  color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-2); font-size: 12px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere;
 }
-.calm .queue .setup small { display: inline; font-size: 12px; margin-left: 8px; }
+.calm .queue .row-setup { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-2); }
 .calm .queue .chg { grid-column: 3; grid-row: 1 / 3; align-self: center; font-size: 13px; font-weight: 600; margin: 0; }
 .group-line { display: flex; flex-wrap: wrap; gap: 0 16px; margin: var(--s2) 0 0; padding: 0 8px; font-size: 12px; }
 .group-line button.link { min-height: 44px; padding: 0; color: var(--text-3); font-weight: 400; }
@@ -61,7 +58,7 @@
 .calm-action .decision-sub { display: inline; margin: 0; }
 .calm-card .chart-head { margin-bottom: var(--s1); }
 .calm-card .strip { border-bottom: 0; padding: 0; }
-.big-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.big-nums { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
 .big-nums > div { padding: 12px 16px; background: var(--bg-1); border: 1px solid var(--border); border-radius: var(--r); display: flex; flex-direction: column; gap: 4px; }
 .big-nums span { font-size: 12px; color: var(--text-3); }
 .big-nums b { font-size: 22px; font-weight: 600; line-height: 1.2; }
@@ -79,6 +76,15 @@
 .calm-more .strip { padding: 0; }
 .calm-more .saxo h3 { margin-top: 0; }
 
+/* The Journal's position cards: name, three numbers in a row, what the plan says */
+.position-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); }
+.position-cards header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.position-cards header a { margin-left: auto; }
+.position-cards header p { flex: 1 0 100%; margin: 0; }
+.position-cards .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s1); }
+.position-cards .metric { min-width: 0; }
+.plan-says { margin: 0 0 var(--s1); padding-left: 18px; }
+
 /* Right: positions, alerts, the day's note */
 .calm-right { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
 .rail-section { display: flex; flex-direction: column; gap: var(--s1); }
@@ -91,7 +97,7 @@
   border: 0; background: transparent; border-radius: var(--r); text-align: left;
 }
 .pos-list button:hover:not(:disabled) { background: var(--bg-1); }
-.pos-list button[aria-current="true"] { background: var(--accent-tint); box-shadow: inset 3px 0 0 var(--accent); }
+.pos-list button[aria-current="true"] { background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--accent); }
 .pos-list .pos-top { display: flex; justify-content: space-between; align-items: baseline; }
 .pos-list .pos-top b { font-weight: 600; font-size: 14px; }
 .pos-list .pos-sub { display: flex; justify-content: space-between; gap: var(--s1); font-size: 12px; color: var(--text-3); }
@@ -108,10 +114,8 @@
 /* Phone: the market line, chips, the card stacked, the positions; the copy button above the bar */
 @media (max-width: 640px) {
   .calm-phone { padding-bottom: 80px; }
-  .calm-phone .place-head { margin-bottom: 0; }
-  .calm-phone .place-head .muted { display: none; }
-  .calm-phone .place-head .grow { flex: 1 1 0; }
-  .calm-phone .market-line { min-height: 32px; padding: 4px 0; margin-bottom: 0; border-bottom: 0; }
+  .calm-phone .place-head { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+  .calm-phone .place-head > .muted, .calm-phone .place-head .grow { display: none; }
   .calm-phone .market-line .reason { display: none; }
   .calm-phone .market-line .next .ny { display: none; }
   .today-chips { display: flex; gap: var(--s1); overflow-x: auto; scrollbar-width: none; padding: var(--s1) 0 12px; }
@@ -125,8 +129,12 @@
   .calm-top .grow { flex: 1 0 0; }
   .calm-top .last { font-size: 16px; }
   .big-nums { gap: var(--s1); }
-  .big-nums > div { padding: 8px 12px; }
-  .big-nums b { font-size: 18px; }
+  .big-nums { order: 1; }
+  .calm-card > section[aria-label$="chart"] { order: 2; }
+  .calm-actions { order: 3; }
+  .calm-more { order: 4; }
+  .big-nums > div { padding: 8px; }
+  .big-nums b { font-size: 16px; }
   .calm-actions { gap: var(--s1); }
   .calm-actions .btn-link, .calm-actions .disclose { flex: 1 1 0; justify-content: center; min-height: 48px; border: 1px solid var(--border-2); border-radius: var(--r); }
   .copy-dock {
