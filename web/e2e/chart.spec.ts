@@ -174,12 +174,35 @@ test("an anchored VWAP, a stock note, and search on / and on typed letters", asy
   await request.delete(`/api/chart/${T}/notes/${stored.notes.find((n) => n.text === text)!.note_id}`);
 });
 
+/** Press the ticker, type another one, Enter: the Chart shows it. */
+async function searchFromTicker(page: Page, from: string, to: string) {
+  await open(page, `chart?s=${from}`);
+  await expect(symbol(page)).toHaveText(from);
+  await page.getByRole("button", { name: `${from}: search another stock` }).click();
+  const box = page.getByRole("dialog", { name: "Search" }).getByRole("textbox");
+  await expect(box).toBeFocused();
+  await box.fill(to.toLowerCase());
+  await page.keyboard.press("Enter");
+  await expect(symbol(page)).toHaveText(to);
+  await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
+}
+
+test("pressing the ticker opens the search", async ({ page, request }) => {
+  const rows = await hitsList(request);
+  await searchFromTicker(page, rows[0].ticker, rows[1].ticker);
+});
+
 test.describe("on a phone", () => {
   test.use({
     viewport: { width: 390, height: 844 },
     userAgent:
       "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
     hasTouch: true,
+  });
+
+  test("pressing the ticker opens the search", async ({ page, request }) => {
+    const rows = await hitsList(request);
+    await searchFromTicker(page, rows[0].ticker, rows[1].ticker);
   });
 
   test("bottom tabs with More, a full-width chart, step arrows, the list as a sheet, no sideways scroll", async ({ page, request }) => {

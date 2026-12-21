@@ -93,6 +93,16 @@ describe("ChartWorkspace", () => {
     expect(screen.queryByText("Loading the list…")).not.toBeInTheDocument();
   });
 
+  it("asks for the search when the ticker is pressed", async () => {
+    routes();
+    const asked = vi.fn();
+    window.addEventListener("trading-os:search", asked);
+    render(<ChartWorkspace params={new URLSearchParams({ s: A, list: "hits" })} />);
+    fireEvent.click(await screen.findByRole("button", { name: `${A}: search another stock` }));
+    expect(asked).toHaveBeenCalledTimes(1);
+    window.removeEventListener("trading-os:search", asked);
+  });
+
   it("steps through the list with the arrow keys and J/K, and the chart follows without a reload", async () => {
     const calls = routes();
     render(<ChartWorkspace params={new URLSearchParams({ s: A, list: "hits" })} />);

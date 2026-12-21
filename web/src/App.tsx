@@ -98,11 +98,14 @@ export function App() {
       }
     };
     const refresh = () => setVersion((v) => v + 1);
+    const search = () => setPalette("");
     window.addEventListener("keydown", onKey);
     window.addEventListener("trading-os:refresh", refresh);
+    window.addEventListener("trading-os:search", search);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("trading-os:refresh", refresh);
+      window.removeEventListener("trading-os:search", search);
     };
   }, []);
   useEffect(() => {

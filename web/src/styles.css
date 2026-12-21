@@ -642,6 +642,8 @@ main.place.wide { max-width: none; padding: 0; }
   background: var(--bg-1); border-bottom: 1px solid var(--border);
 }
 .ws-bar .ticker { font-size: 16px; font-weight: 650; }
+button.ticker { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; border-color: transparent; background: transparent; color: var(--text); white-space: nowrap; }
+button.ticker svg { color: var(--text-2); flex: none; }
 .ws-bar .price { font-size: 14px; }
 .ws-bar .chg { font-size: 13px; }
 .ws-bar .bar-meta { color: var(--text-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
@@ -749,7 +751,7 @@ table.wl { table-layout: fixed; width: 100%; }
   }
   .ws-phone-head { display: block; padding: var(--s0) var(--s1) 0; background: var(--bg-1); }
   .ws-phone-head .line { display: flex; align-items: center; gap: var(--s1); }
-  .ws-phone-head .ticker { font-size: 18px; font-weight: 650; }
+  .ws-phone-head .ticker { font-size: 18px; font-weight: 650; min-height: 44px; }
   .ws-phone-head .price { font-size: 16px; }
   .ws-phone-head .icon-btn { width: 44px; min-height: 44px; }
   .ws-phone-head .facts { display: flex; align-items: center; gap: var(--s1); font-size: 12px; padding: 0 var(--s1) var(--s1); }
