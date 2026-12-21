@@ -151,6 +151,23 @@ export function Frames({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
   );
 }
 
+/** The ticker itself: press it to search for another stock (the same search as "/"). */
+function TickerSearch({ symbol }: { symbol: string }) {
+  return (
+    <button
+      type="button"
+      className="ticker"
+      title="Search another stock"
+      aria-label={symbol ? `${symbol}: search another stock` : "Search a stock"}
+      aria-haspopup="dialog"
+      onClick={() => window.dispatchEvent(new Event("trading-os:search"))}
+    >
+      {symbol || "–"}
+      <Icon name="search" size={14} />
+    </button>
+  );
+}
+
 export function SymbolBar(p: BarProps) {
   const { last, chg } = quote(p.row, p.data, p.symbol);
   useNames();
@@ -166,7 +183,7 @@ export function SymbolBar(p: BarProps) {
           <Icon name="right" />
         </button>
       </div>
-      <span className="ticker">{p.symbol || "–"}</span>
+      <TickerSearch symbol={p.symbol} />
       {name && (
         <span className="company" title={name}>
           {name}
@@ -210,7 +227,7 @@ export function PhoneHeader(p: BarProps) {
         <button className="icon-btn" aria-label="Previous stock" disabled={!p.canPrev} onClick={() => p.onStep(-1)}>
           <Icon name="left" size={22} />
         </button>
-        <span className="ticker">{p.symbol || "–"}</span>
+        <TickerSearch symbol={p.symbol} />
         <span className="num price">{last === null ? "" : last.toFixed(2)}</span>
         <span className={`num chg ${dir}`}>{pct(chg)}</span>
         {p.symbol && <WatchButton compact watching={p.watching} onToggle={p.onWatch} />}
