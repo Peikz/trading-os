@@ -25,7 +25,12 @@ if ($stale) {
     npm run build
     $code = $LASTEXITCODE
     Pop-Location
-    if ($code -ne 0) { Write-Error "The build failed: not starting."; exit $code }
+    if ($code -ne 0) {
+        # Half-finished work in web/src must not take the dashboard down: the last good build still
+        # runs (tsc fails before vite touches web/dist). Without one there is nothing to serve.
+        if (-not (Test-Path $built)) { Write-Error "The build failed: not starting."; exit $code }
+        Write-Warning "The build failed: starting the last good build from $((Get-Item $built).LastWriteTime)."
+    }
 }
 
 # Alpaca keys for the Chart's live minute bars, if stored (scripts\set_local_secrets.ps1).

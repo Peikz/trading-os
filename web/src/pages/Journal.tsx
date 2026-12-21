@@ -9,13 +9,16 @@ import {
   api,
   type JournalOpen,
   type JournalPlans,
+  type Row,
   type Suggestion,
   type Table as TableData,
 } from "../api";
 import { DailyNote } from "../components/DailyNote";
 import { Notebook } from "../notebook/Notebook";
 import { Table } from "../components/Table";
+import { ruleName, setupName } from "../plain";
 import { Icon } from "../ui/Icon";
+import { About } from "../ui/kit";
 import { ImportDialog } from "./journal/ImportDialog";
 import { Trades } from "./journal/Trades";
 import { LiveResults } from "./LiveResults";
@@ -63,7 +66,6 @@ export function Journal({ tab = "trades", params }: { tab?: string; params?: URL
       {tab === "positions" && (
         <>
           <Positions />
-          <h3>Open positions in the journal</h3>
           <OpenTab />
         </>
       )}
@@ -89,17 +91,19 @@ function useLoad<T>(load: () => Promise<T>): [T | null, string | null] {
   return [data, error];
 }
 
+/** The setup and exit rule in words, not their code names. */
+const named = (column: string, row: Row) =>
+  column === "setup" ? setupName(String(row.setup ?? "")) : column === "rule" && row.rule ? ruleName(String(row.rule)) : undefined;
+
 function OpenTab() {
   const [data, error] = useLoad<JournalOpen>(api.journalOpen);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
-  if (!data.rows.length) {
-    return <p className="muted">No open positions. Log an entry under “Log a trade” or import fills.</p>;
-  }
-  // The totals (count, P&L, at risk) are on the Positions cards above; only the rows are here.
+  if (!data.rows.length) return null; // the cards above already say there are none
+  // Each position is a card above; the same rows with every column (and their CSV) are folded away.
   return (
-    <section>
-      <Table label="Open positions" columns={OPEN_COLUMNS} rows={data.rows} />
+    <About label="All columns and what each plan says">
+      <Table label="Open positions" columns={OPEN_COLUMNS} rows={data.rows} render={named} />
       <p className="muted">Valued at the newest daily close in the data repo, not live prices.</p>
       {data.plan_day && (
         <>
@@ -108,11 +112,12 @@ function OpenTab() {
             label="What each plan says"
             columns={["ticker", "setup", "rule", "held", "hold", "r_now", "earnings", "action"]}
             rows={data.plan}
+            render={named}
           />
-          <p className="muted">{data.plan_caption}</p>
+          <p className="muted">The same lines come in the pre-market and end-of-day pushes. Facts from the plan, not advice.</p>
         </>
       )}
-    </section>
+    </About>
   );
 }
 

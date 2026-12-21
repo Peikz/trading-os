@@ -1,7 +1,7 @@
 // Today, the calm layout (owner-approved mockup, 19 Nov 2026). The screen answers one question:
-// "what do I do now?" A thin market line on top; left, the stocks to act on (grade, ticker, when
+// "what do I do now?" One control row on top (with the market's reasons); left, the stocks to act on (grade, ticker, when
 // to buy, change); in the middle ONE big card for the one selected, with the action, a big chart
-// with the entry and stop lines, three big numbers and the copy button; right, your positions,
+// with the entry and stop lines, four big numbers and the copy button; right, your positions,
 // alerts and today's note. The why, the key facts, the Saxo order (edit, per-value copy, "I placed
 // it in Saxo") and the note and price alert sit behind "Why and facts": moved, not removed.
 import { type RefObject, useEffect, useRef, useState } from "react";
@@ -24,6 +24,7 @@ import {
   priceOf,
   reasonShort,
   sectorOf,
+  setupOf,
   statsOf,
   whenOf,
 } from "./model";
@@ -44,7 +45,7 @@ function useChartHeight(phone: boolean): number {
   return phone ? PHONE_CHART : Math.max(280, Math.min(520, h - 540));
 }
 
-// --- the market line
+// --- the market's reasons and the next scan, inside the control row
 
 export function MarketLine({ next }: { next: NextScan | null }) {
   const [market, setMarket] = useState<Market | null>(null);
@@ -65,7 +66,6 @@ export function MarketLine({ next }: { next: NextScan | null }) {
           {reasonShort(r.text)}
         </span>
       ))}
-      <span className="grow" />
       {next && bits && (
         <span className="next">
           Next scan {bits.ny && bits.cph ? (
@@ -125,14 +125,17 @@ export function ActRow({
 }) {
   const chg = changeOf(item);
   const many = Object.keys(slotNames).length > 1;
+  const setup = setupOf(item);
   const from = (item.row?.runs ?? []).map((s) => slotNames[s] ?? s).join(" · ");
   return (
     <button aria-current={active} className={active ? "active" : ""} onClick={onPick}>
       {item.kind === "watch" ? <KindBadge kind="watch" /> : <GradeBadge grade={item.row!.grade} />}
-      <span className="tk">{item.ticker}</span>
-      <span className="setup">
+      <span className="tk">
+        {item.ticker}
+        {setup && <small className="row-setup">{setup}</small>}
+      </span>
+      <span className="setup" title={from && many ? `Found in: ${from}` : undefined}>
         {whenOf(item)}
-        {from && many && <small className="from-runs">{from}</small>}
       </span>
       {typeof chg === "number" && (
         <span className={`chg num ${chg >= 0 ? "up" : "down"}`}>
@@ -323,7 +326,7 @@ function CardChart({ item, phone, tf, onTf, picked, onPicked }: Pick<CardProps, 
 
 function BigNumbers({ cells }: { cells: [string, string, string?][] }) {
   return (
-    <div className="big-nums" aria-label="The plan's numbers">
+    <div className="big-nums" role="group" aria-label="The plan's numbers">
       {cells.map(([label, value, tone]) => (
         <div key={label}>
           <span>{label}</span>
@@ -336,7 +339,8 @@ function BigNumbers({ cells }: { cells: [string, string, string?][] }) {
 
 const price2 = (x: number | null) => (x === null ? "–" : x.toFixed(2));
 
-/** A graded hit: the decision, the chart, Buy at / Stop / Shares, and the copy button. */
+/** A graded hit: the decision, the chart, Buy at / Stop / Shares / Risk, and the copy button. On a
+ * phone the numbers come before the chart, so the copy bar never covers them. */
 function GradedCard(props: CardProps) {
   const { item, phone, noteRef, noteSignal, onMessage, watching, onWatch } = props;
   const row = item.row as BoardRow;
@@ -367,6 +371,7 @@ function GradedCard(props: CardProps) {
           ["Buy at", price2(p.entry)],
           ["Stop", price2(p.stop)],
           ["Shares", p.shares === null ? "–" : p.shares.toLocaleString("en-US")],
+          ["Risk", p.risk === null ? "–" : usd(p.risk)],
         ]}
       />
       <div className="calm-actions">
@@ -384,7 +389,6 @@ function GradedCard(props: CardProps) {
           <FactStrip stats={statsOf(item)} />
           <section className="card saxo" aria-label="Saxo order">
             <h3>The order in Saxo</h3>
-            {p.risk !== null && <p className="muted">Risk {usd(p.risk)}</p>}
             <OrderLine plan={plan} />
             <EditOrder plan={plan} />
             <PlaceOrder plan={plan} />

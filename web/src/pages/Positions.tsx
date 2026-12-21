@@ -7,6 +7,8 @@ import { chartLink } from "../components/Card";
 import { Metric } from "../components/Table";
 import { TradeChart } from "../components/TradeChart";
 import { signed, usd } from "../format";
+import { setupName, stripIcons } from "../plain";
+import { About } from "../ui/kit";
 
 export function Positions() {
   const [data, setData] = useState<Data | null>(null);
@@ -34,15 +36,15 @@ export function Positions() {
             />
           </div>
           <p className="muted">Prices: {data.source}</p>
-          <div className="cards">
+          <div className="cards position-cards">
             {data.cards.map((c) => (
               <article className="card" key={c.ticker} aria-label={`${c.ticker} position`}>
                 <header>
-                  <b className="ticker">{c.ticker}</b> <span className="badge position">Held</span> {c.setup}{" "}
-                  <span className="muted">
-                    {c.direction} · {c.shares.toLocaleString("en-US")} sh · in {c.entry_date}
-                  </span>{" "}
-                  <a href={chartLink(c.ticker)}>Full chart</a>
+                  <b className="ticker">{c.ticker}</b> <span className="setup">{setupName(c.setup)}</span>
+                  <a href={chartLink(c.ticker)}>Open on Chart</a>
+                  <p className="muted">
+                    {c.direction} {c.shares.toLocaleString("en-US")} shares at {c.entry.toFixed(2)} · since {c.entry_date}
+                  </p>
                 </header>
                 <div className="metrics">
                   <Metric
@@ -61,21 +63,23 @@ export function Positions() {
                     delta={c.stop === null ? undefined : `stop ${c.stop.toFixed(2)}`}
                   />
                 </div>
+                {c.facts.length > 0 && (
+                  <ul className="plan-says" aria-label="What the plan says">
+                    {c.facts.map((f) => (
+                      <li key={f} className={f.startsWith("⚠") ? "warn" : undefined}>
+                        {stripIcons(f)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <details className="position-chart">
                   <summary>Chart: your entry, fills and stop</summary>
                   <TradeChart ticker={c.ticker} entry={c.entry_date} exit="" stop={c.stop} height={260} />
                 </details>
-                {c.facts.length > 0 && (
-                  <ul>
-                    {c.facts.map((f) => (
-                      <li key={f}>{f.startsWith("⚠️") ? <b>{f}</b> : f}</li>
-                    ))}
-                  </ul>
-                )}
               </article>
             ))}
           </div>
-          <p className="muted">{data.caption}</p>
+          {data.caption && <About label="How the plan's exits work">{data.caption}</About>}
         </>
       )}
     </div>

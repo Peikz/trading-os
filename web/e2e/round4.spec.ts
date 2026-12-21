@@ -72,7 +72,7 @@ test("Today: Grid and List views, Show another list, and All scans", async ({ pa
   await page.locator(".place-head").getByRole("button", { name: /^Show/ }).click();
   await page.getByRole("option", { name: "Leaders" }).click();
   await expect(page.locator(".place-head .muted")).toContainText("· Leaders");
-  await expect(page.getByRole("group", { name: "Scan run" })).toHaveCount(0);
+  await expect(page.locator(".place-head").getByRole("button", { name: /^Run/ })).toHaveCount(0);
   await page.locator(".place-head").getByRole("button", { name: /^Show/ }).click();
   await page.getByRole("option", { name: "Today's list" }).click();
 

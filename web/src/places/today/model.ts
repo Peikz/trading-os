@@ -53,10 +53,12 @@ export function todayQuery(location: Pick<Location, "search" | "hash">): string 
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** "2 setups to act on · 1 position · 2 on watch" */
-export function titleLine(act: number, positions: number, watch: number): string {
+/** "2 setups to act on · 1 position · 2 on watch"; "5 setups in 4 stocks to act on" when a stock
+ * has more than one (the run menu counts stocks, so the two numbers say what they count). */
+export function titleLine(act: number, positions: number, watch: number, stocks = act): string {
+  const setups = stocks < act ? `${plural(act, "setup")} in ${plural(stocks, "stock")}` : plural(act, "setup");
   return [
-    act ? `${plural(act, "setup")} to act on` : "Nothing to act on",
+    act ? `${setups} to act on` : "Nothing to act on",
     plural(positions, "position"),
     `${watch} on watch`,
   ].join(" · ");
@@ -126,6 +128,9 @@ export function whenOf(i: Item): string {
   if (i.kind === "watch") return sectorOf(r);
   return r.scan_label || r.run_label;
 }
+
+/** The setup behind a queue row ("EP 10:30"): tells two rows of the same stock apart. */
+export const setupOf = (i: Item): string => (i.row && i.kind !== "watch" ? i.row.scan_label : "");
 
 /** One market reason as a few words: "QQQ light is red." becomes "QQQ light red". */
 export function reasonShort(text: string): string {

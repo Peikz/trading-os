@@ -29,7 +29,9 @@ test("the list: to act on, positions on the right; the arrow keys flip round", a
   expect(rows.length).toBeGreaterThan(2);
   expect(hidden_c).toBeGreaterThan(0); // the fixture has C hits
   await open(page, "today");
-  await expect(page.locator(".place-head .muted")).toContainText(`${rows.length} setups to act on`);
+  await expect(page.locator(".place-head .muted")).toContainText(
+    new Set(rows.map((r) => r.ticker)).size < rows.length ? `${rows.length} setups in ` : `${rows.length} setups to act on`,
+  );
   await expect(section(page, "To act on").locator(".queue li")).toHaveCount(rows.length);
   await expect(page.getByLabel("Positions", { exact: true }).locator(".pos-list li")).toHaveCount(positions.cards.length);
   await expect(plan(page, rows[0].ticker)).toBeVisible();
@@ -164,6 +166,9 @@ test.describe("on a phone", () => {
     const box = (await copy.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(box.y + box.height).toBeLessThanOrEqual(844 - 56);
+    // the plan's four numbers are readable without scrolling, clear of the docked button
+    const nums = (await card.getByRole("group", { name: "The plan's numbers" }).boundingBox())!;
+    expect(nums.y + nums.height).toBeLessThanOrEqual(box.y - 8);
     const chips = page.getByRole("group", { name: "Today's stocks" });
     await expect(chips.getByRole("button").first()).toHaveCSS("min-height", "44px");
     await chips.getByRole("button").nth(1).click();

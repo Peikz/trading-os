@@ -21,7 +21,7 @@ import { hrefFor } from "../routes";
 import { setActive } from "../shell/active";
 import { useArrowKeys, usePref } from "../shell/prefs";
 import { useEarlierRuns, useRunPick, useTodayRuns } from "../shell/todayRun";
-import { RunPicker } from "../ui/RunPicker";
+import { RunMenu } from "../ui/RunPicker";
 import { Icon } from "../ui/Icon";
 import { PHONE, typing, useMedia } from "../ui/kit";
 import { AllScans } from "./today/AllScans";
@@ -161,8 +161,8 @@ export function Today() {
   }, [scope, d.lists, setScope]);
   const todays = scope === SCOPE_TODAY;
   const isList = scope.startsWith(SCOPE_LIST);
-  const picker = !isList && (
-    <RunPicker
+  const picker = !isList && runs && (runs.runs.length > 0 || earlier.length > 0) && (
+    <RunMenu
       runs={runs}
       value={run}
       earlier={earlier}
@@ -280,8 +280,9 @@ export function Today() {
   }, [step, stepGrid, current, toggleWatch, arrowKeys, view]);
 
   const nAct = (d.act ?? []).length;
+  const nStocks = new Set((d.act ?? []).map((r) => r.ticker)).size;
   const title = todays
-    ? titleLine(nAct, d.positions?.cards.length ?? 0, d.watch.length)
+    ? titleLine(nAct, d.positions?.cards.length ?? 0, d.watch.length, nStocks)
     : `${plural(nAct, "stock")} · ${scopeLabel(scope)}`;
   const loading = d.act === null;
 
@@ -320,12 +321,14 @@ export function Today() {
     />
   );
   const head = (
-    <div className="place-head">
+    <div className="place-head today-head">
       <h1>Today</h1>
+      {picker}
+      {showMenu}
       <span className="muted">{loading ? "Loading…" : title}</span>
+      <MarketLine next={d.next} />
       <span className="grow" />
       {!phone && <ViewToggle value={view} onPick={setView} />}
-      {showMenu}
     </div>
   );
   const allScans = <AllScans runs={runs} earlier={earlier} picked={run} />;
@@ -355,8 +358,6 @@ export function Today() {
       <div className="today-phone calm-phone">
         {head}
         {d.error && <p className="error">{d.error}</p>}
-        <MarketLine next={d.next} />
-        {picker}
         {stepItems.length > 0 && <Chips items={stepItems} current={current?.key ?? null} onPick={setSel} />}
         {todays && <GroupLine watch={d.watch.length} c={cCount} more={more} onMore={openMore} />}
         {quiet && !current && <Quiet d={d} onPick={setSel} items={items} />}
@@ -387,7 +388,6 @@ export function Today() {
         {head}
         {d.error && <p className="error">{d.error}</p>}
         <DailyNote />
-        {picker}
         {loading ? (
           <div className="quiet muted">Loading today&apos;s list…</div>
         ) : view === "Grid" ? (
@@ -436,8 +436,6 @@ export function Today() {
     <div className="calm">
       {head}
       {d.error && <p className="error">{d.error}</p>}
-      {picker}
-      <MarketLine next={d.next} />
       <div className="calm-grid">
         <nav className="queue-col calm-left" aria-label="Queue">
           {listSections.map((s) => (
