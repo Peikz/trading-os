@@ -7,8 +7,6 @@
 name: Research run
 
 on:
-  push:
-    branches: [claude/research-runner]
   workflow_dispatch:
     inputs:
       plan:
@@ -20,7 +18,7 @@ permissions:
 
 env:
   DATA_REPO: ${{ github.repository_owner }}/trading-os-data
-  PLAN: ${{ inputs.plan || 'check' }}
+  PLAN: ${{ inputs.plan }}
 
 jobs:
   split:
