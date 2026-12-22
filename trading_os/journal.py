@@ -306,6 +306,7 @@ def _trade(ticker: str, legs: list[dict[str, Any]]) -> dict[str, Any]:
         "direction": direction,
         "entry_date": legs[0]["trade_date"],
         "exit_date": exits[-1]["trade_date"] if exits else None,
+        "first_exit_date": exits[0]["trade_date"] if exits else None,
         "entry_avg": entry_avg,
         "exit_avg": exit_avg,
         "quantity": entry_qty,
