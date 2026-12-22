@@ -4,6 +4,7 @@
 // trading_os/journal_view.py; the grade and conviction are yours (append-only in the data repo).
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type JournalClosed, type Row } from "../../api";
+import { RuleCheck, ruleMark, useRuleCheck } from "./RuleCheck";
 import { GradeBadge } from "../../components/Card";
 import { GradeForm } from "../../components/GradeForm";
 import { RCurve } from "../../components/RCurve";
@@ -50,7 +51,9 @@ function TradeDetail({
   onBack,
   onSaved,
   phone,
+  children,
 }: {
+  children?: ReactNode;
   trade: Row;
   onBack: () => void;
   onSaved: () => void;
@@ -94,6 +97,7 @@ function TradeDetail({
         </Fact>
         <Fact label="Signal">{text(trade.signal_scan) || "–"}</Fact>
       </div>
+      {children}
       <GradeForm
         kind="trade"
         refId={String(trade.trade_id)}
@@ -107,6 +111,7 @@ function TradeDetail({
 export function Trades() {
   const phone = useMedia(PHONE);
   const [data, setData] = useState<JournalClosed | null>(null);
+  const [rules, setRules] = useRuleCheck();
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const [pick, setPick] = useState<string | null>(null);
@@ -168,6 +173,7 @@ export function Trades() {
         <Metric label="Avg R" value={s.avg_r === null ? "n/a" : s.avg_r.toFixed(2)} />
         <Metric label="Total P&L" value={usd(s.pnl)} />
       </div>
+      {rules && <p className="muted">{rules.summary}</p>}
       <div className="journal-split">
         <div className="trade-list" ref={list} onKeyDown={onKey}>
           <div className="table-tools">
@@ -191,6 +197,7 @@ export function Trades() {
                   {head("pnl", "P&L")}
                   {head("grade", "Grade")}
                   {head("conviction", "Conv.", { title: "Conviction: 1 small, 2 normal, 3 high" })}
+                  <th title="Followed the rules? A question mark is the proposal, not yet confirmed by you">Rules</th>
                 </tr>
               </thead>
               <tbody>
@@ -219,6 +226,7 @@ export function Trades() {
                       <td>
                         <Conviction value={t.conviction} />
                       </td>
+                      <td>{ruleMark(rules?.checks[id])}</td>
                     </tr>
                   );
                 })}
@@ -245,7 +253,11 @@ export function Trades() {
             phone={phone}
             onBack={() => setPick(null)}
             onSaved={() => setVersion((v) => v + 1)}
-          />
+          >
+            {rules?.checks[String(current.trade_id)] && (
+              <RuleCheck rules={rules.checks[String(current.trade_id)]} reasons={rules.reasons} onSaved={setRules} />
+            )}
+          </TradeDetail>
         )}
       </div>
     </section>

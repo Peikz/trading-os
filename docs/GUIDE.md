@@ -390,6 +390,12 @@ runner can't carry a group; medians show the typical trade. No commissions or sl
 - **Fills are the record.** Import your broker's CSV export, or log a fill by hand (date,
   ticker, buy/sell, shares, price, fees, setup, initial stop). A later broker fill replaces
   the matching hand-logged one.
+- **Rule check** (since 22 Dec 2026, Journal → *Trades*, open ones under *Positions*): did each
+  trade follow the rules? The code checks the signal, its grade, the entry day, your stop, your
+  risk against the planned risk (ok within 20 %) and the exit; each is OK, Differs or Cannot
+  check (the time of day always: fills carry none). You confirm yes or no with a reason; the
+  answers are only ever added to (`data/journal/rule_checks/`), the newest counts. The monthly
+  live check counts them, and splits results once 20 closed trades are on each side.
 - **Trades** are built from the fills, flat to flat per ticker (long or short), with P&L after
   fees and R from your logged stop, else the linked scan signal's stop.
 - **Plans** are made before a trade: entry, stop and a share count suggested from your risk per

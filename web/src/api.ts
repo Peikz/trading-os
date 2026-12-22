@@ -337,6 +337,28 @@ export interface Suggestion {
   text: string | null;
 }
 
+export interface RuleItem {
+  item: string;
+  label: string;
+  status: "ok" | "differs" | "unknown";
+  reason: string;
+}
+
+export interface TradeRules {
+  trade_id: string;
+  ticker: string;
+  open: boolean;
+  items: RuleItem[];
+  proposed: "yes" | "no" | "unclear";
+  answer: { followed: boolean; reason: string; note: string } | null;
+}
+
+export interface RuleCheckData {
+  checks: Record<string, TradeRules>;
+  summary: string;
+  reasons: Record<string, string>;
+}
+
 export interface ClosedStats {
   trades: number;
   win_rate: number | null;
@@ -1002,6 +1024,9 @@ export const api = {
   createPlan: (body: Record<string, unknown>) => post<JournalPlans>("/api/journal/plans", body),
   cancelPlan: (id: string) => post<JournalPlans>(`/api/journal/plans/${enc(id)}/cancel`, {}),
   journalClosed: () => request<JournalClosed>("/api/journal/closed"),
+  ruleCheck: () => request<RuleCheckData>("/api/journal/rule-check"),
+  saveRuleAnswer: (body: { trade_id: string; followed: boolean; reason: string; note: string }) =>
+    post<RuleCheckData>("/api/journal/rule-check", body),
   realVsStudy: () => request<Table>("/api/journal/real-vs-study"),
   watchlists: () => request<{ lists: string[]; flags: string[] }>("/api/watchlists"),
   watchlist: (name: string) => request<WatchList>(`/api/watchlists/${enc(name)}`),
