@@ -52,6 +52,9 @@ def test_plan_name_is_checked(repo, name):
         {"commands": [["missing.py"]]},
         {"commands": [["../good.py"]]},
         {"commands": [["good.py"]], "packs": ["other"]},
+        {"commands": [["good.py"]], "packs": ["bars30-*"]},
+        {"commands": [["good.py"]], "packs": ["bars30-2016 core"]},
+        {"commands": [["good.py"]], "packs": [["core"]]},
         {"commands": [["good.py"]], "workers": 0},
     ],
 )
@@ -79,3 +82,8 @@ def test_run_writes_results_and_keeps_output_private(repo, tmp_path, capsys):
     assert "SECRET" not in public.out + public.err
     assert "good.py" not in public.out
     assert "3 commands, 1 failed" in public.out
+
+
+def test_a_year_of_30_minute_bars_is_a_pack(repo):
+    write(repo, {"packs": ["core", "bars30-2016", "bars30-2026"], "commands": [["good.py", "a"]]})
+    assert rr.load_plan(repo, "demo")["packs"] == ["core", "bars30-2016", "bars30-2026"]
