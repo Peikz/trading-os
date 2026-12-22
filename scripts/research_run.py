@@ -4,7 +4,7 @@ A plan is `research-lib/plans/<name>.json` in trading-os-data:
 
     {"packs": ["core"], "workers": 4, "commands": [["cloud_check.py", "2016-21", "0", "25"], ...]}
 
-- packs: input archives on the private `research-inputs` release (core, grid)
+- packs: input archives on the private `research-inputs` release (core, grid, ext)
 - workers: commands run at the same time on one machine (default 4, use fewer for big memory)
 - commands: a script in research-lib and its arguments; it writes its results to $RL_OUT
 
@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_SHARDS = 15
-PACKS = ("core", "grid")
+PACKS = ("core", "grid", "ext")
 _PLAN = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
 _SCRIPT = re.compile(r"[A-Za-z0-9_]+\.py")
 

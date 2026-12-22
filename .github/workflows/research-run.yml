@@ -109,7 +109,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           TRADING_OS_REPO: ${{ github.workspace }}
           TRADING_OS_DATA_REPO: ${{ github.workspace }}/data-repo
-          TRADING_OS_EXT: ${{ runner.temp }}/ext
+          TRADING_OS_EXT: ${{ runner.temp }}/inputs   # the ext pack holds c258/ and s25/
           RL_INPUTS: ${{ runner.temp }}/inputs
           RL_SURF_BARS: ${{ runner.temp }}/inputs/mr_bars   # the same files as surf_bars
           RL_WORK: ${{ runner.temp }}/work
