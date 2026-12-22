@@ -4,7 +4,9 @@ A plan is `research-lib/plans/<name>.json` in trading-os-data:
 
     {"packs": ["core"], "workers": 4, "commands": [["cloud_check.py", "2016-21", "0", "25"], ...]}
 
-- packs: input archives on the private `research-inputs` release (core, grid, ext)
+- packs: input archives on the private `research-inputs` release (core, grid, ext), and
+  `bars30-2016` ... `bars30-2099`: one year of 30-minute bars, straight from the monthly files of
+  the private `open-minutes` release (about 235 MB a year), into bars30/
 - workers: commands run at the same time on one machine (default 4, use fewer for big memory)
 - commands: a script in research-lib and its arguments; it writes its results to $RL_OUT
 
@@ -28,8 +30,13 @@ from typing import Any
 
 MAX_SHARDS = 15
 PACKS = ("core", "grid", "ext")
+_BARS30 = re.compile(r"bars30-20[0-9]{2}")
 _PLAN = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
 _SCRIPT = re.compile(r"[A-Za-z0-9_]+\.py")
+
+
+def known_pack(pack: Any) -> bool:
+    return isinstance(pack, str) and (pack in PACKS or _BARS30.fullmatch(pack) is not None)
 
 
 def load_plan(data_repo: Path, name: str) -> dict[str, Any]:
@@ -52,7 +59,7 @@ def load_plan(data_repo: Path, name: str) -> dict[str, Any]:
         if not _SCRIPT.fullmatch(command[0]) or not (lib / command[0]).is_file():
             raise ValueError(f"command {n}: no such script in research-lib")
     packs = plan.get("packs", ["core"])
-    if not isinstance(packs, list) or any(p not in PACKS for p in packs):
+    if not isinstance(packs, list) or not all(map(known_pack, packs)):
         raise ValueError("unknown input pack")
     workers = plan.get("workers", 4)
     if not isinstance(workers, int) or not 1 <= workers <= 8:

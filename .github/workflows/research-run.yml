@@ -99,9 +99,22 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/inputs"
           for pack in $PACKS; do
-            gh release download research-inputs -R "$DATA_REPO" -p "$pack.tar" -O - | tar -x -C "$RUNNER_TEMP/inputs"
+            case "$pack" in
+              bars30-*)   # one year of 30-minute bars, the monthly files as they are
+                gh release download open-minutes -R "$DATA_REPO" -p "bars30_${pack#bars30-}-*.parquet" -D "$RUNNER_TEMP/inputs/bars30" ;;
+              *)
+                gh release download research-inputs -R "$DATA_REPO" -p "$pack.tar" -O - | tar -x -C "$RUNNER_TEMP/inputs" ;;
+            esac
           done
           echo "input files $(find "$RUNNER_TEMP/inputs" -type f | wc -l)"
+          if [ -d "$RUNNER_TEMP/inputs/bars30" ]; then   # each file against GitHub's own hash
+            cd "$RUNNER_TEMP/inputs/bars30"
+            gh release view open-minutes -R "$DATA_REPO" --json assets \
+              -q '.assets[] | select(.name | startswith("bars30_")) | (.digest | ltrimstr("sha256:")) + "  " + .name' > ../bars30.sha256
+            sha256sum --check --strict --quiet --ignore-missing ../bars30.sha256 >/dev/null 2>&1 \
+              || { echo "30-minute bars: hash check failed"; exit 1; }
+            echo "30-minute bars checked $(ls | wc -l)"
+          fi
         shell: bash
 
       - name: Run
