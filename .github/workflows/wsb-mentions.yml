@@ -57,6 +57,10 @@ on:
       extras:
         description: "Extra subreddits counted in the same pass, comma separated (empty = none)"
         default: ""
+      archive_first:
+        description: "Download from an all-months torrent when one holds the file (slow monthly torrent)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -110,6 +114,7 @@ jobs:
           MAX_GB: ${{ inputs.max_gb }}
           FLAIR_ONLY: ${{ inputs.flair_only }}
           EXTRAS: ${{ inputs.extras }}
+          ARCHIVE_FIRST: ${{ inputs.archive_first }}
         run: |
           REPO="${{ github.repository_owner }}/trading-os-data"
           : > existing.txt
@@ -120,6 +125,7 @@ jobs:
           [ "$REDO" = "true" ] && flags="$flags --redo"
           [ "$ESTIMATE_ONLY" = "true" ] && flags="$flags --estimate-only"
           [ "$FLAIR_ONLY" = "true" ] && flags="$flags --flair-only"
+          [ "$ARCHIVE_FIRST" = "true" ] && flags="$flags --archive-first"
           uv run --frozen --no-dev python -m trading_os.wsb plan --months "$MONTHS" --existing existing.txt --extras "$EXTRAS" $flags > matrix.json
           echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
           echo "count=$(python3 -c 'import json; print(len(json.load(open("matrix.json"))["include"]))')" >> "$GITHUB_OUTPUT"

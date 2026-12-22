@@ -780,11 +780,15 @@ def item_sizes(
     items: list[dict],
     session: requests.Session,
     fallbacks: list[tuple[str, str, str]] = (),
+    *,
+    archive_first: bool = False,
 ) -> list[int]:
     """Compressed size of each item's file, from the .torrent files (one fetch per torrent).
     If an item's torrent is gone (404) or lacks the file, the first all-months torrent in
     `fallbacks` that covers the month and holds the file is used, and the item's infohash is
-    changed to it (so the build job downloads from that one)."""
+    changed to it (so the build job downloads from that one). With `archive_first` the
+    all-months torrents are tried before the item's own one (a month whose own torrent is slow:
+    2024-11 ran into the job limit at 92 % on 22 Dec 2026)."""
     cache: dict[str, list[tuple[str, int]] | None] = {}
 
     def files_of(infohash: str) -> list[tuple[str, int]] | None:
@@ -798,9 +802,9 @@ def item_sizes(
     sizes = []
     for item in items:
         name = f"{PREFIX[item['kind']]}_{item['month']}.zst"
-        candidates = [item["infohash"]] + [
-            h for first, last, h in fallbacks if first <= item["month"] <= last
-        ]
+        archives = [h for first, last, h in fallbacks if first <= item["month"] <= last]
+        own = [item["infohash"]]
+        candidates = archives + own if archive_first else own + archives
         for infohash in dict.fromkeys(candidates):
             files = files_of(infohash)
             if files is None:
@@ -1090,6 +1094,9 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--limit", type=int, default=MATRIX_LIMIT, help="most jobs in one run")
     p.add_argument("--flair-only", action="store_true", help="only the flair output")
     p.add_argument("--extras", default="", help="extra subreddits, comma separated")
+    p.add_argument(
+        "--archive-first", action="store_true", help="prefer an all-months torrent over the month's"
+    )
     p.add_argument("--estimate-only", action="store_true", help="log sizes and runtime, no matrix")
     p.add_argument("--guard", type=int, default=ASSET_GUARD, help="most assets a release may reach")
     a = sub.add_parser("assets", help="write the asset names of all relevant releases")
@@ -1149,7 +1156,8 @@ def _main(argv: list[str] | None = None) -> int:
             flair_only=args.flair_only,
             extras=extras,
         )
-        sizes = item_sizes(items, session, all_months_torrents(resp.text))
+        archives = all_months_torrents(resp.text)
+        sizes = item_sizes(items, session, archives, archive_first=args.archive_first)
         too_big = sum(size > args.max_gb * 1e9 for size in sizes)
         kept = [(i, z) for i, z in zip(items, sizes, strict=True) if z <= args.max_gb * 1e9]
         items = [i for i, _ in kept]
