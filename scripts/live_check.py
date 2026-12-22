@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from trading_os import clock, dashboard, history, notify, outcomes, report
+from trading_os import clock, dashboard, history, notify, outcomes, report, rule_check
 from trading_os import live_tracking as lt
 from trading_os.config import load_config
 from trading_os.logsafe import run_guarded, status
@@ -34,6 +34,20 @@ def table_md(df: pd.DataFrame, cols: list[str]) -> list[str]:
     return out
 
 
+def rules_summary(data_dir: Path, cfg, today: dt.date, cands: pd.DataFrame) -> dict:
+    """Your journal trades against the rules (`rule_check.summary`)."""
+    trades = [dashboard.latest_journal(data_dir), dashboard.latest_positions(data_dir)]
+    days = [pd.Timestamp(d).date() for t in trades if len(t) for d in t["entry_date"]]
+    bars = pd.DataFrame(columns=["ticker", "session_date"])
+    if days:
+        start = min(days) - dt.timedelta(days=60)  # the 20-day MA before the first entry
+        bars = history.load_bars(data_dir, clock.sessions_between(cfg.schedule, start, today))
+    rows = rule_check.checks(
+        data_dir, cfg, lambda t: bars[bars["ticker"] == t], today, candidates=cands
+    )
+    return rule_check.summary(rows)
+
+
 def build(data_dir: Path, today: dt.date) -> tuple[list[str], list[str], dict]:
     """(report lines, push lines, counts)."""
     cfg = load_config()
@@ -41,9 +55,14 @@ def build(data_dir: Path, today: dt.date) -> tuple[list[str], list[str], dict]:
     live = cands[cands["grade"].isin(lt.LIVE_GRADES)] if "grade" in cands else cands.iloc[0:0]
     bsig = lt.basket_signals(cands)  # live + the heavily shorted A+ / A, for the paper basket
     head = [f"# Live check, {today:%d %B %Y}", ""]
+    rules = rules_summary(data_dir, cfg, today, cands)
     if live.empty:
         line = "No live A+ / A / B signals yet."
-        return [*head, line], [line], {"signals": 0}
+        return (
+            [*head, line, "", *rule_check.report_lines(rules)],
+            [line, rule_check.summary_line(rules)],
+            {"signals": 0, "rule_checked": rules["closed"]},
+        )
     back = clock.sessions_back(cfg.schedule, today, LOOKBACK)
     first = next((i for i, s in enumerate(back) if s >= min(bsig["session_date"])), len(back))
     sessions = back[max(0, first - lt.MA_SESSIONS) :]  # the 20-day MA from the first signal
@@ -73,6 +92,7 @@ def build(data_dir: Path, today: dt.date) -> tuple[list[str], list[str], dict]:
             f"Your trades: {len(gaps)} matched · you {gaps['your_r'].mean():+.2f}R vs plan "
             f"{gaps['plan_r'].mean():+.2f}R"
         )
+    pushes.append(rule_check.summary_line(rules))
     lines = [
         *head,
         "How the live A+ / A / B signals did by their study plan (bought at the plan's price, "
@@ -173,6 +193,7 @@ def build(data_dir: Path, today: dt.date) -> tuple[list[str], list[str], dict]:
             else ["No closed journal trades matched to a live A+ / A / B signal yet."]
         ),
         "",
+        *rule_check.report_lines(rules),
         "## Every live signal",
         "",
         *table_md(
@@ -198,6 +219,7 @@ def build(data_dir: Path, today: dt.date) -> tuple[list[str], list[str], dict]:
         "matched_trades": len(gaps),
         "below_study": int((table["verdict"] == "below the study").sum()),
         "basket_closed": bsum["closed"],
+        "rule_checked": rules["closed"],
     }
     return lines, pushes, counts
 
