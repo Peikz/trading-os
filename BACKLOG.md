@@ -119,6 +119,8 @@ Still open (no default possible):
 
 - **Backtest module start date (9 Nov 2026):** the `bars-alpaca` release starts 2016-01-04, so the backtest's 126-session warm-up runs to July 2016 and signals start then. The spec asked for bars from 2015-06. Default: start July 2016. Adding a 2015 year file to the release would close the gap.
 
+- **Paper test of the Nasdaq rule, five Saxo questions (22 Dec 2026):** (1) commission a side for one micro Nasdaq future (MNQ) on your account; (2) exchange and clearing fees a side; (3) margin for one contract during the day, and whether a lower day margin exists; (4) whether a live CME price feed is needed and what it costs a month; (5) whether profit and loss gets a currency fee or stays in the USD sub-account. Needed by 28 Dec 2027; until then the paper log uses the backtest's costs. Answer in chat, not in this public file.
+
 ## Blocked
 - Nothing blocked. All secrets are set (19 Oct); the 2-year backfill is running.
 
@@ -195,3 +197,4 @@ Still open (no default possible):
 - 2026-12-21: React dashboard UX pass (Emil; `docs/superpowers/specs/2026-12-21-react-dashboard-ux-design.md`): Today has one control row, the setup on every row and Buy/Stop/Shares/Risk above the chart on a phone; the chart legend sits above the plot; one card per position; plain setup and exit names; long captions fold. `start_web.ps1` falls back to the last good build. Next: Emil reviews the PR.
 - 2026-12-21 (later): Chart: pressing the ticker opens the stock search, on the computer and the phone (Emil). Next: Emil reviews the PR.
 - 2026-12-22: Research runs on GitHub (Emil: heavy tests one at a time on the laptop are the bottleneck): `.github/workflows/research-run.yml` + `scripts/research_run.py` run a plan file from the data repo (`research-lib/plans/`) on up to 15 machines; inputs from the private `research-inputs` release, results and logs to the private `research-runs` release, counts only in the public log. Next: Emil reviews the PR.
+- 2026-12-22 (later): Paper bars (Emil approved the paper test and this job): `paper-bars.yml` + `scripts/paper_bars.py` save 5-minute QQQ and MNQ bars every Saturday in the private data repo, fetch every session not saved yet, and fail when bars are missing. No orders, no signals. Next: Emil reviews the PR, then one manual run in Actions.
