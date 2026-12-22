@@ -20,6 +20,7 @@ import { ruleName, setupName } from "../plain";
 import { Icon } from "../ui/Icon";
 import { About } from "../ui/kit";
 import { ImportDialog } from "./journal/ImportDialog";
+import { OpenRuleChecks } from "./journal/RuleCheck";
 import { Trades } from "./journal/Trades";
 import { LiveResults } from "./LiveResults";
 import { Positions } from "./Positions";
@@ -67,6 +68,7 @@ export function Journal({ tab = "trades", params }: { tab?: string; params?: URL
         <>
           <Positions />
           <OpenTab />
+          <OpenRuleChecks />
         </>
       )}
       {tab === "plans" && <PlansTab />}

@@ -23,6 +23,15 @@ const plans = {
   setups: ["ep_day", "vcp"],
 };
 
+function rules(answer: { followed: boolean; reason: string; note: string } | null) {
+  const items = [{ item: "size", label: "Size", status: "differs", reason: "You risked more than planned: 1.50 x." }];
+  return {
+    checks: { t1: { trade_id: "t1", ticker: A, open: false, items, proposed: "no", answer } },
+    summary: "Rule check: 1 closed trades",
+    reasons: { plan: "Followed the plan", size: "Sized it differently" },
+  };
+}
+
 function routes() {
   return mockApi({
     "GET /api/positions": { source: "close", totals, cards: [{ ticker: A, setup: "ep_day", direction: "long", shares: 500, entry_date: "2026-10-01", entry: 10, price: 11, move_pct: 10, open_r: 8.1, pnl: 810, to_stop_pct: 5, stop: 9, facts: [] }], caption: "" },
@@ -55,6 +64,8 @@ function routes() {
       ],
       caption: "MFE/MAE: best and worst price",
     },
+    "GET /api/journal/rule-check": rules(null),
+    "POST /api/journal/rule-check": rules({ followed: false, reason: "size", note: "" }),
     "GET /api/chart/": {
       candles: [
         { time: "2026-05-29", open: 9, high: 10, low: 8, close: 9.5, volume: 1 },
@@ -162,4 +173,18 @@ describe("Journal", () => {
     rerender(<Journal tab="live" />);
     expect(await screen.findByLabelText("Real vs study")).toHaveTextContent("ep_day");
   });
+});
+
+test("the rule check shows the items and saves your answer with a reason", async () => {
+  const fetch = routes();
+  render(<Journal />);
+  const panel = await screen.findByRole("region", { name: "Rule check" });
+  expect(panel).toHaveTextContent("You risked more than planned");
+  const save = screen.getByRole("button", { name: "Save answer" });
+  fireEvent.click(screen.getByLabelText("No"));
+  expect(save).toBeDisabled(); // a "no" needs a reason
+  fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "size" } });
+  fireEvent.click(save);
+  await waitFor(() => expect(panel).toHaveTextContent("your answer: no"));
+  expect(fetch).toBeDefined();
 });

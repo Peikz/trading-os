@@ -39,6 +39,7 @@ from trading_os import (
     my_watchlists,
     plans,
     positions_view,
+    rule_check,
     sizing,
     stock_notes,
     ticket,
@@ -103,6 +104,13 @@ class GradeIn(BaseModel):
     tags: str = ""
     conviction: int | None = None  # 1 small, 2 normal, 3 high; None: not set
     screenshots: list[Shot] = Field(default_factory=list)
+
+
+class RuleAnswerIn(BaseModel):
+    trade_id: str
+    followed: bool
+    reason: str = ""
+    note: str = ""
 
 
 class FillIn(BaseModel):
@@ -452,6 +460,44 @@ def register(app: FastAPI, ctx: Context) -> None:
             "trades": rows,
             "caption": journal_view.MFE_CAPTION,
         }
+
+    def rule_rows() -> list[dict]:
+        root = ctx.root()
+        return rule_check.checks(
+            root,
+            ctx.cfg(),
+            lambda t: board_data.daily_bars(root, t, live=False),
+            journal_view.ny_today(ctx.cfg()),
+        )
+
+    def rule_payload() -> dict:
+        rows = rule_rows()
+        out = {
+            r["trade_id"]: r | {"entry_date": scalar(r["entry_date"]), "r": scalar(r["r"])}
+            for r in rows
+        }
+        return {
+            "checks": out,
+            "summary": rule_check.summary_line(rule_check.summary(rows)),
+            "reasons": rule_check.REASONS,
+        }
+
+    @app.get("/api/journal/rule-check")
+    def journal_rules() -> dict:
+        """Each trade against the rules: the items, the proposed answer and yours."""
+        return rule_payload()
+
+    @app.post("/api/journal/rule-check")
+    def journal_rule_answer(a: RuleAnswerIn) -> dict:
+        """Your answer for a closed trade (appended; the newest counts)."""
+        row = next((r for r in rule_rows() if r["trade_id"] == a.trade_id), None)
+        if row is None or row["open"]:
+            raise HTTPException(404, "No closed trade with that id.")
+        try:
+            rule_check.save_answer(ctx.root(), row, a.followed, a.reason, a.note, row["proposed"])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return rule_payload()
 
     @app.get("/api/journal/real-vs-study")
     def journal_real() -> dict:

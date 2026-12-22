@@ -255,3 +255,19 @@ def test_the_ticket_has_the_whole_order_on_one_line(account, client):
     row = board_row(client, B)
     t = client.post("/api/ticket", json={"row": row}).json()["ticket"]
     assert t["summary"] == "Buy 1000 · Market · Day · stop loss 9.00 GTC"
+
+
+def test_rule_check_lists_a_closed_trade_and_saves_your_answer(client):
+    for side, day in (("buy", "2026-06-01"), ("sell", "2026-06-03")):
+        fill = {"date": day, "ticker": UNKNOWN, "side": side, "shares": 10, "price": 5}
+        assert client.post("/api/journal/fills", json=fill).status_code == 200
+    out = client.get("/api/journal/rule-check").json()
+    ((trade_id, row),) = out["checks"].items()
+    assert row["proposed"] == "unclear" and row["answer"] is None
+    bad = {"trade_id": trade_id, "followed": False}
+    assert client.post("/api/journal/rule-check", json=bad).status_code == 400
+    ok = bad | {"reason": "own_idea", "note": "my own"}
+    saved = client.post("/api/journal/rule-check", json=ok).json()
+    assert saved["checks"][trade_id]["answer"]["reason"] == "own_idea"
+    nothing = ok | {"trade_id": "none"}
+    assert client.post("/api/journal/rule-check", json=nothing).status_code == 404
