@@ -1,0 +1,146 @@
+# Heavy research runs on GitHub's machines (Emil, 22 Dec 2026). Runs a plan file from the private
+# data repo (research-lib/plans/<name>.json), split over up to 15 machines, and saves the results
+# and logs to the private "research-runs" release. Manual runs only; research, never live rules.
+# This repo is public: the log carries counts only, and results never go to artifacts or caches,
+# which others can read.
+
+name: Research run
+
+on:
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: "Plan name in the data repo's research-lib/plans (without .json)"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  DATA_REPO: ${{ github.repository_owner }}/trading-os-data
+  PLAN: ${{ inputs.plan }}
+
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      packs: ${{ steps.plan.outputs.packs }}
+      data_sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check out data repo (research code)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: data-repo
+          sparse-checkout: research-lib
+
+      - id: sha
+        run: echo "sha=$(git -C data-repo rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - id: plan
+        run: python3 scripts/research_run.py shards --plan "$PLAN" --data-dir data-repo | tee -a "$GITHUB_OUTPUT"
+        shell: bash
+
+      - name: Results release
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          gh release view research-runs -R "$DATA_REPO" >/dev/null 2>&1 \
+            || gh release create research-runs -R "$DATA_REPO" --latest=false --title "Research runs" \
+                 --notes "Results and logs of research-run.yml, one archive per run." >/dev/null
+
+  run:
+    needs: split
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.split.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check out data repo (research code and small tables)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.DATA_REPO }}
+          ref: ${{ needs.split.outputs.data_sha }}
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: data-repo
+          persist-credentials: false
+          sparse-checkout: |
+            research-lib
+            data/research
+            data/ep_enrich
+
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+          enable-cache: false
+
+      - run: uv sync --frozen --no-dev
+
+      - name: Inputs
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          PACKS: ${{ needs.split.outputs.packs }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/inputs"
+          for pack in $PACKS; do
+            gh release download research-inputs -R "$DATA_REPO" -p "$pack.tar" -O - | tar -x -C "$RUNNER_TEMP/inputs"
+          done
+          echo "input files $(find "$RUNNER_TEMP/inputs" -type f | wc -l)"
+        shell: bash
+
+      - name: Run
+        env:
+          SHARD: ${{ matrix.shard }}
+          TRADING_OS_REPO: ${{ github.workspace }}
+          TRADING_OS_DATA_REPO: ${{ github.workspace }}/data-repo
+          TRADING_OS_EXT: ${{ runner.temp }}/ext
+          RL_INPUTS: ${{ runner.temp }}/inputs
+          RL_SURF_BARS: ${{ runner.temp }}/inputs/mr_bars   # the same files as surf_bars
+          RL_WORK: ${{ runner.temp }}/work
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+        run: |
+          uv run --frozen --no-dev python scripts/research_run.py run \
+            --plan "$PLAN" --data-dir data-repo --shard "$SHARD" --out "$RUNNER_TEMP/out"
+
+      - name: Save this machine's part
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          part="part-${{ github.run_id }}-$SHARD.tar.gz"
+          mkdir -p "$RUNNER_TEMP/out"
+          tar -czf "$part" -C "$RUNNER_TEMP/out" .
+          gh release upload research-runs "$part" -R "$DATA_REPO" --clobber
+
+  collect:
+    needs: [split, run]
+    if: always() && needs.split.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: One archive for the run
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          mkdir parts all
+          gh release download research-runs -R "$DATA_REPO" -D parts -p "part-${{ github.run_id }}-*"
+          for part in parts/*; do tar -xzf "$part" -C all; done
+          name="$PLAN-${{ github.run_id }}.tar.gz"
+          tar -czf "$name" -C all .
+          gh release upload research-runs "$name" -R "$DATA_REPO" --clobber
+          for part in parts/*; do
+            gh release delete-asset research-runs "$(basename "$part")" -R "$DATA_REPO" -y
+          done
+          echo "collected $(ls parts | wc -l) parts, $(ls all/logs | wc -l) logs"
+        shell: bash
