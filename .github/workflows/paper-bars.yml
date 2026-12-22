@@ -1,0 +1,95 @@
+# Paper bars (Emil, 22 Dec 2026): 5-minute QQQ and MNQ bars, saved every Saturday in the private
+# data repo (data/paper_bars/) for the paper test he approved. No orders, no signals.
+# The cron-job.org timer starts it (config/runs.yaml); the cron below is a late backup. Every run
+# fetches all sessions not saved yet, so a missed week is repaired by the next run. It fails (and
+# says so on the phone) when a session's bars are missing.
+# This repo is public and so are these logs: the job prints counts and status only.
+
+name: Paper bars
+
+on:
+  schedule:
+    - cron: "0 15 * * 6"   # late backup: Saturday 15:00 UTC
+  workflow_dispatch:
+    inputs:
+      timer:
+        description: "Started by the cron-job.org timer (counts as the scheduled run)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: data-repo            # every job that writes trading-os-data shares this group
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  paper-bars:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check out data repo
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/trading-os-data
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: data-repo
+
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+
+      - run: uv sync --frozen --no-dev
+
+      - name: Save the bars
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          RUN_TRIGGER: ${{ inputs.timer && 'timer' || '' }}
+        run: uv run --frozen --no-dev python scripts/paper_bars.py --data-dir data-repo
+
+      - name: Commit data
+        if: always()
+        working-directory: data-repo
+        run: |
+          git config user.name "trading-os-bot"
+          git config user.email "trading-os-bot@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Data: nothing new to commit"
+            exit 0
+          fi
+          git commit -q -m "paper bars $(TZ=America/New_York date +%F): data (run ${{ github.run_id }})"
+          # Jobs write different files, so a rebase never conflicts; retry a push race.
+          for attempt in 1 2 3; do
+            if git pull -q --rebase && git push -q; then
+              echo "Data: committed and pushed"
+              exit 0
+            fi
+            sleep $((attempt * 10))
+          done
+          echo "Data: push failed after 3 attempts"
+          exit 1
+
+      - name: Notify failure
+        if: failure()
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          jq -n --arg topic "$NTFY_TOPIC" --arg click "$RUN_URL" \
+            '{topic: $topic, title: "Trading OS · Paper bars failed", message: "Bars are missing or the job failed; the next run tries again. Tap to open the Actions run.", tags: ["warning"], priority: 4, click: $click}' \
+            | curl -sS -o /dev/null -w "Failure push: HTTP %{http_code}\n" -H "Content-Type: application/json" -d @- https://ntfy.sh/ || echo "Failure push: failed"
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            jq -n --arg chat "$TELEGRAM_CHAT_ID" --arg url "$RUN_URL" \
+              '{chat_id: $chat, text: ("Trading OS · Paper bars failed\n\nBars are missing or the job failed; the next run tries again. Tap to open the Actions run.\n\n" + $url), link_preview_options: {is_disabled: true}}' \
+              | curl -sS -o /dev/null -w "Telegram: HTTP %{http_code}\n" --max-time 15 -H "Content-Type: application/json" -d @- \
+                "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" || echo "Telegram: failed"
+          else
+            echo "Telegram: not set up"
+          fi

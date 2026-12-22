@@ -24,7 +24,7 @@ def test_the_overview_lists_each_run_with_its_scans_and_pushes():
     assert "EP-PM" in rows["pm"]["pushes"]
     assert rows["eod"]["pushes"] == "Market lines"
     assert rows["weekly"]["days"] == "Sat"
-    assert runs_view.keys()[-1] == "weekly"  # Saturday after the weekday runs
+    assert runs_view.keys()[-2:] == ["weekly", "paper-bars"]  # Saturday after the weekday runs
 
 
 def test_a_run_edit_changes_only_its_own_lines_and_reads_back():
