@@ -11,12 +11,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "count = counts only, writes nothing; fetch = the bars into a new release"
+        description: "count = counts only; fetch = the bars into a new release; check = why known names differ (writes nothing)"
         type: choice
-        options: [count, fetch]
+        options: [count, fetch, check]
         default: count
       release:
-        description: "New release for fetch (must not exist yet)"
+        description: "Release: new for fetch (must not exist yet), the fetched one for check"
         default: bars-alpaca-delisted
 
 permissions:
@@ -62,17 +62,20 @@ jobs:
               echo "the release exists: nothing is overwritten, pick a new name"; exit 1
             fi
             gh release download bars-alpaca-raw -R "$REPO" -D raw -p 'raw_*.parquet'
+          elif [ "$MODE" = "check" ]; then
+            gh release download bars-alpaca-raw -R "$REPO" -D raw -p 'raw_*.parquet'
+            gh release download "$RELEASE" -R "$REPO" -D raw -p 'raw_delisted_*.parquet' -p names.parquet
           fi
           gh release download bars-alpaca -R "$REPO" -D bars -p '20*.parquet'
           echo "year files: $(ls bars | wc -l) adjusted, $(ls raw | wc -l) raw"
 
-      - name: Count or fetch
+      - name: Count, fetch or check
         env:
           ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
           ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
         run: >
           uv run --frozen --no-dev python -m trading_os.delisted "$MODE"
-          --tickers data-repo/data/ep_enrich/tickers.parquet --bars bars --raw-dir raw --out out
+          --tickers data-repo/data/ep_enrich/tickers.parquet --bars bars --raw-dir raw --out out --names raw/names.parquet
 
       - name: Upload to the new release
         if: ${{ inputs.mode == 'fetch' }}
