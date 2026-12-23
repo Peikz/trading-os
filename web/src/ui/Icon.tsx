@@ -141,6 +141,9 @@ const PATHS: Record<string, ReactNode> = {
     </>
   ),
   up: <path d="M6 15l6-6 6 6" />,
+  comment: <path d="M4 5h16v11H11l-5 4v-4H4z" />,
+  split: <path d="M3 5h18v14H3zM12 5v14" />,
+  panel: <path d="M3 5h18v14H3zM15 5v14" />,
   moon: <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />,
 };
 

@@ -24,7 +24,7 @@ export function TopBar({
   const active = useActive();
   return (
     <header className="top">
-      <a className="logo" href={hrefFor("today")} aria-label="Trading OS, Today">
+      <a className="logo" href={chartHref(active)} aria-label="Trading OS, Chart">
         <span className="logo-mark" aria-hidden="true">
           <Icon name="market" size={15} />
         </span>

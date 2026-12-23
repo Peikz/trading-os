@@ -30,6 +30,7 @@ export function FormulaMenu({
   actions,
   suggestions = [],
   hint = "TC2000 notation. Daily bars, up to the last close.",
+  numberHint = "Gives a number: add it as a column.",
   children,
 }: {
   button: ReactNode;
@@ -44,6 +45,8 @@ export function FormulaMenu({
   suggestions?: { name: string; text: string }[];
   /** The line under an empty box: which bars it reads. */
   hint?: string;
+  /** What a formula that gives a number is good for here. */
+  numberHint?: string;
   children?: ReactNode;
 }) {
   const { open, setOpen, ref } = usePopover();
@@ -54,7 +57,7 @@ export function FormulaMenu({
       </button>
       {open && (
         <div className="popover left formula-form" role="dialog" aria-label={dialog}>
-          <Editor {...{ initial, initialName, named, actions, suggestions, hint }} onDone={() => setOpen(false)} />
+          <Editor {...{ initial, initialName, named, actions, suggestions, hint, numberHint }} onDone={() => setOpen(false)} />
           {children}
         </div>
       )}
@@ -69,6 +72,7 @@ function Editor({
   actions,
   suggestions,
   hint,
+  numberHint,
   onDone,
 }: {
   initial: string;
@@ -77,6 +81,7 @@ function Editor({
   actions: FormulaAction[];
   suggestions: { name: string; text: string }[];
   hint: string;
+  numberHint: string;
   onDone: () => void;
 }) {
   const id = useId();
@@ -123,7 +128,7 @@ function Editor({
       : number
         ? onlyYesNo
           ? "This gives a number. Compare it with something, such as > 5."
-          : "Gives a number: add it as a column."
+          : numberHint
         : ok
           ? "Gives yes or no."
           : text.trim()

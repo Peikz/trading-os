@@ -6,8 +6,7 @@ import type { ChartData, ChartListRow, ChartQuery } from "../../api";
 import { GradeBadge } from "../../components/Card";
 import { FormulaMenu } from "../../components/FormulaMenu";
 import { type Tool } from "../../components/DrawChart";
-import { LAST_FORMULA_KEY, readPref } from "../../shell/prefs";
-import { StockSearchBox } from "../../shell/stockSearch";
+import { LAST_FORMULA_KEY, MAX_PANES, readPref } from "../../shell/prefs";
 import { nameOf, useNames } from "../../shell/symbols";
 import { Icon } from "../../ui/Icon";
 import { Segmented, usePopover } from "../../ui/kit";
@@ -21,6 +20,16 @@ const TOOLS: [Tool, string, string][] = [
   ["draw", "draw", "Draw a trend line (two clicks)"],
   ["move", "move", "Move a line's end (drag)"],
   ["erase", "erase", "Delete the line you click"],
+  ["comment", "comment", "Write a comment (click a bar)"],
+];
+
+/** What can be drawn under the price (ids as in trading_os/chart_view.py). */
+const PANES: [string, string][] = [
+  ["rs", "RS vs QQQ"],
+  ["rsi", "RSI 14"],
+  ["macd", "MACD 12-26"],
+  ["stoc", "Stochastic 14-3"],
+  ["atr", "ATR %"],
 ];
 
 const pct = (x: number | null) => (x === null ? "" : `${x >= 0 ? "+" : ""}${x.toFixed(2)}%`);
@@ -48,12 +57,23 @@ export interface BarProps {
   onWatch: () => void;
   sideOpen: boolean;
   onSide: () => void;
+  /** The stock panel, when it is beside the chart; null when it is under it. */
+  stockOpen: boolean | null;
+  onStock: () => void;
+  second: boolean;
+  onSecond: () => void;
 }
+
+/** `id` added to the panes, or taken away when it is there; never more than fit. */
+export const withPane = (panes: string[], id: string): string[] =>
+  panes.includes(id) ? panes.filter((p) => p !== id) : panes.length >= MAX_PANES ? panes : [...panes, id];
 
 function Indicators({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
   const { open, setOpen, ref } = usePopover();
   const toggle = (l: string) =>
     setQ((x) => ({ ...x, lines: x.lines.includes(l) ? x.lines.filter((y) => y !== l) : [...x.lines, l] }));
+  const panes = q.panes ?? [];
+  const togglePane = (id: string) => setQ((x) => ({ ...x, panes: withPane(x.panes ?? [], id) }));
   return (
     <div className="popover-wrap" ref={ref}>
       <button aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -71,6 +91,16 @@ function Indicators({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
               </label>
             ))}
           </div>
+          <h4>Under the price</h4>
+          <div className="check-grid">
+            {[...PANES, ...panes.filter((p) => p.startsWith("f:")).map((p): [string, string] => [p, p.slice(2)])].map(([id, text]) => (
+              <label key={id} className="check">
+                <input type="checkbox" checked={panes.includes(id)} disabled={!panes.includes(id) && panes.length >= MAX_PANES} onChange={() => togglePane(id)} />
+                <span className="pane-pick">{text}</span>
+              </label>
+            ))}
+          </div>
+          <p className="muted hint">Up to {MAX_PANES}. Your own: write it under Formula.</p>
         </div>
       )}
     </div>
@@ -135,7 +165,13 @@ function Formula({ data, q, setQ }: Pick<BarProps, "data" | "q" | "setQ">) {
       hint="TC2000 notation, worked out on the bars you see."
       initial={q.formula ?? ""}
       suggestions={last && last !== q.formula ? [{ name: "Your last Screener formula", text: last }] : []}
-      actions={[{ label: "Show on the chart", yesNo: true, run: (formula) => setQ((x) => ({ ...x, formula })) }]}
+      actions={[
+        { label: "Show on the chart", yesNo: true, run: (formula) => setQ((x) => ({ ...x, formula })) },
+        ...((q.panes ?? []).length < MAX_PANES
+          ? [{ label: "Draw under the price", run: (text: string) => setQ((x) => ({ ...x, panes: withPane((x.panes ?? []).filter((p) => p !== `f:${text}`), `f:${text}`) })) }]
+          : []),
+      ]}
+      numberHint="Gives a number: draw it under the price."
     >
       {q.formula && (
         <div className="row formula-now">
@@ -151,10 +187,11 @@ function Formula({ data, q, setQ }: Pick<BarProps, "data" | "q" | "setQ">) {
   );
 }
 
-const SHOW: ["levels" | "hits" | "fills", string, string][] = [
+const SHOW: ["levels" | "hits" | "fills" | "comments", string, string][] = [
   ["hits", "Scan hits", "The amber arrows where a scan found this stock"],
   ["fills", "My trades", "The green and red arrows for your buys and sells"],
   ["levels", "Pivot and stops", "The pivot, entry and stop lines"],
+  ["comments", "Comments", "Your comments and notes on this stock"],
 ];
 
 /** The arrows and lines on the chart, one tap each (remembered in the browser). */
@@ -167,8 +204,8 @@ export function ShowChips({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
           type="button"
           className="chip-toggle"
           title={title}
-          aria-pressed={q[k]}
-          onClick={() => setQ((x) => ({ ...x, [k]: !x[k] }))}
+          aria-pressed={q[k] !== false}
+          onClick={() => setQ((x) => ({ ...x, [k]: x[k] === false }))}
         >
           {text}
         </button>
@@ -242,11 +279,18 @@ export function SymbolBar(p: BarProps) {
         <ShowChips q={p.q} setQ={p.setQ} />
       </span>
       <span className="grow" />
-      <StockSearchBox />
-      <span className="position muted num" aria-live="polite">
+      <span className="position muted num" aria-live="polite" title={p.position}>
         {p.position}
       </span>
-      <button className="ghost icon-btn" aria-label={p.sideOpen ? "Hide the list" : "Show the list"} aria-expanded={p.sideOpen} onClick={p.onSide}>
+      <button className={`ghost icon-btn${p.second ? " on" : ""}`} aria-label="Second chart" title="A second chart beside this one" aria-pressed={p.second} onClick={p.onSecond}>
+        <Icon name="split" />
+      </button>
+      {p.stockOpen !== null && (
+        <button className="ghost icon-btn" aria-label={p.stockOpen ? "Hide the stock panel" : "Show the stock panel"} title="Stock panel" aria-expanded={p.stockOpen} onClick={p.onStock}>
+          <Icon name="panel" />
+        </button>
+      )}
+      <button className="ghost icon-btn" title="List" aria-label={p.sideOpen ? "Hide the list" : "Show the list"} aria-expanded={p.sideOpen} onClick={p.onSide}>
         <Icon name="table" />
       </button>
     </header>

@@ -119,7 +119,9 @@ def universe(daily: pd.DataFrame, day: dt.date) -> pd.DataFrame:
             "close": float(last["close"]),
             "chg_pct": float((last["close"] / prev["close"] - 1) * 100),
             "volume": float(last["volume"]), "adr20_pct": round(adr, 2), "rs_pct": 40 + 7 * i,
-            "market_cap": (5 + i) * 1e8, "rvol50": 1.0 + i / 4,
+            "market_cap": (5 + i) * 1e8, "rvol50": 1.0 + i / 4, "session_date": day,
+            "rev_growth_q": 12.5 * i, "eps_growth_q": 20.0 - 10 * i, "industry_rank": 3 + i,
+            "industry_of": 112,
         })  # fmt: skip
     return pd.DataFrame(rows)
 
@@ -238,6 +240,28 @@ def write_scan_watchlists(root: Path, day: dt.date) -> None:
          "run_ts": pd.Timestamp(day) + pd.Timedelta(hours=21)}
         for t, wl, status, why in rows
     ]).to_parquet(folder / f"{day}_eod.parquet")  # fmt: skip
+
+
+def write_fundamentals(root: Path, cache: Path) -> None:
+    """Days to cover, and SEC's quarters for the first stock only (the others have none)."""
+    folder = root / "data" / "short_interest"
+    folder.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"ticker": TICKERS, "si_date": "2026-11-30", "dtc": 2.5}).to_parquet(
+        folder / "2026-11-30.parquet"
+    )
+    folder = cache / "sec-10y"
+    folder.mkdir(parents=True, exist_ok=True)
+    ends = pd.date_range(end="2026-09-30", periods=10, freq="QE")
+    pd.DataFrame({
+        "cik": 1, "fiscal_year": ends.year, "fiscal_quarter": ends.quarter,
+        "period_end": ends.date, "filed": (ends + pd.Timedelta(days=30)).date,
+        "eps": [0.1 * (i + 1) for i in range(10)], "eps_prior": [0.05 * (i + 1) for i in range(10)],
+        "revenue": [1e8 + 1e7 * i for i in range(10)], "revenue_prior": 8e7,
+    }).to_parquet(folder / "quarterly.parquet")  # fmt: skip
+    pd.DataFrame({
+        "ticker": TICKERS[:2], "cik": pd.array([1, None], dtype="Int64"),
+        "valid_from": None, "valid_to": None,
+    }).to_parquet(folder / "ticker_cik.parquet")  # fmt: skip
 
 
 def write_research(root: Path, cache: Path, days: list[dt.date], daily: pd.DataFrame) -> None:
@@ -379,6 +403,7 @@ def build(out: Path, today: dt.date | None = None) -> tuple[Path, Path]:
     write_market(root, days)
     write_scan_watchlists(root, days[-1])
     write_research(root, cache, days, daily)
+    write_fundamentals(root, cache)
     write_journal(root, days, daily)
     write_practice(root)
     (out / "manifest.json").write_text(

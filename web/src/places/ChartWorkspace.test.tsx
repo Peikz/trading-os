@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getActive, syncFromRoute } from "../shell/active";
 import { mockApi } from "../test/mockApi";
+import { barOf } from "./chart/Comments";
 import { ChartWorkspace } from "./ChartWorkspace";
 
 // Synthetic tickers, built from letters so no real symbol appears here.
@@ -34,6 +35,11 @@ const chart = (ticker: string) => ({
   note: "Drag to pan.",
 });
 
+const FACTS = {
+  ticker: A, known: true, session: "2026-06-01",
+  groups: [{ title: "Growth", rows: [{ label: "Sales, last quarter vs a year ago", value: 31.2, kind: "pct", note: null }] }],
+};
+
 const row = (ticker: string, grade: string, chg: number | null, last: number | null = 10) => ({
   ticker, grade, setup: grade ? "EP 10:30" : "", last, chg_pct: chg, rvol: 2.5, signal_id: null,
 });
@@ -58,6 +64,13 @@ function routes() {
     "GET /api/notebook": { today: "2026-11-19", daily: [], trades: [], stocks: [], pages: [], tags: [], tickers: [] },
     "GET /api/chart/WZQW/saved": [],
     "GET /api/chart/XZQX/saved": [],
+    [`GET /api/chart/${A}/facts`]: FACTS,
+    [`GET /api/chart/${B}/facts`]: { ...FACTS, ticker: B },
+    [`GET /api/chart/${C}/facts`]: { ...FACTS, ticker: C },
+    [`GET /api/chart/${A}/quarters`]: { ticker: A, filed_to: null, rows: [] },
+    [`GET /api/chart/${B}/quarters`]: { ticker: B, filed_to: null, rows: [] },
+    [`GET /api/chart/${C}/quarters`]: { ticker: C, filed_to: null, rows: [] },
+    [`GET /api/chart/${C}/notes`]: { notes: [], daily: [] },
     [`GET /api/chart/${A}/notes`]: { notes: [], daily: [] },
     [`GET /api/chart/${B}/notes`]: { notes: [], daily: [] },
   });
@@ -174,7 +187,7 @@ describe("ChartWorkspace", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Position" }));
     expect(await screen.findByText(`No open position in ${A}.`)).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Journal" })).not.toBeInTheDocument(); // one Notes tab now
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Plan", "Notes", "Position", "Lines"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Stock", "Notes", "Position", "Lines"]);
     fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
     expect(await screen.findByText(`No trades in ${A} yet.`)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open in Journal" })).toHaveAttribute("href", `#/journal/notes?p=stock%3A${A}`);
@@ -257,5 +270,39 @@ describe("ChartWorkspace, round 3", () => {
     const again = await screen.findByRole("table", { name: "List: Today's hits" });
     expect(within(again).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Symbol", "Gr", "Last", "%", "20d", "Setup"]);
     expect(within(again).getAllByRole("button", { name: /^Open / }).map((b) => b.textContent)).toEqual([C, A, B]);
+  });
+});
+
+describe("ChartWorkspace, chart first", () => {
+  it("shows facts on a stock no scan found", async () => {
+    routes();
+    render(<ChartWorkspace params={new URLSearchParams({ s: A, list: "hits" })} />);
+    expect(await screen.findByText("+31.2%")).toBeInTheDocument();
+    expect(await screen.findByText("Facts from the 1 Jun 2026 close.")).toBeInTheDocument();
+  });
+
+  it("asks for the panes under the price, at most three, and remembers them", async () => {
+    const calls = routes();
+    render(<ChartWorkspace params={new URLSearchParams({ s: A, list: "hits" })} />);
+    await screen.findByTestId("chart");
+    fireEvent.click(screen.getByRole("button", { name: /Indicators/ }));
+    const box = within(screen.getByRole("dialog", { name: "Indicators" }));
+    for (const name of ["RS vs QQQ", "RSI 14", "ATR %"]) fireEvent.click(box.getByLabelText(name));
+    expect(box.getByLabelText("MACD 12-26")).toBeDisabled();
+    await waitFor(() => {
+      const last = calls.filter((c) => c.url.startsWith(`/api/chart/${A}?`)).pop()!;
+      expect(new URLSearchParams(last.url.split("?")[1]).getAll("pane")).toEqual(["rs", "rsi", "atr"]);
+    });
+    expect(JSON.parse(window.localStorage.getItem("trading-os.chart-panes")!)).toEqual(["rs", "rsi", "atr"]);
+  });
+});
+
+describe("barOf", () => {
+  it("puts a day on the bar it belongs to", () => {
+    const bars = ["2026-06-01", "2026-06-08", "2026-06-15"].map((time) => ({ time }));
+    expect(barOf(bars, "2026-06-10")).toBe("2026-06-08"); // inside a weekly bar
+    expect(barOf(bars, "2026-06-15")).toBe("2026-06-15");
+    expect(barOf(bars, "2026-06-20")).toBe("2026-06-15"); // a weekend after the last bar
+    expect(barOf(bars, "2026-05-01")).toBeNull(); // before the first bar
   });
 });

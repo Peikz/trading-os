@@ -8,8 +8,8 @@
 export type Place = "today" | "chart" | "watchlists" | "screener" | "market" | "journal" | "practice" | "lab";
 
 export const PLACES: { id: Place; label: string; icon: string; question: string; short?: string }[] = [
-  { id: "today", label: "Today", icon: "today", question: "What do I do today?" },
   { id: "chart", label: "Chart", icon: "chart", question: "One stock, with its list beside it" },
+  { id: "today", label: "Today", icon: "today", question: "What do I do today?" },
   { id: "watchlists", label: "Watchlists", short: "Lists", icon: "star", question: "Your lists, the scans' watch lists and alerts" },
   { id: "screener", label: "Screener", icon: "stocks", question: "Scan hits and screens: find stocks" },
   { id: "market", label: "Market", icon: "market", question: "How is the market?" },
@@ -19,10 +19,10 @@ export const PLACES: { id: Place; label: string; icon: string; question: string;
 ];
 
 /** The places in the top bar; Practice and Lab are in its More menu. */
-export const MAIN_PLACES: Place[] = ["today", "chart", "watchlists", "screener", "market", "journal"];
+export const MAIN_PLACES: Place[] = ["chart", "today", "watchlists", "screener", "market", "journal"];
 
 /** The places on the phone's bottom bar; the rest are in More. */
-export const PHONE_TABS: Place[] = ["today", "chart", "watchlists", "screener"];
+export const PHONE_TABS: Place[] = ["chart", "today", "watchlists", "screener"];
 
 export const TABS: Record<Place, readonly (readonly [string, string])[]> = {
   today: [],
@@ -81,7 +81,11 @@ export function listOfSource(src: string | null | undefined): string | undefined
   return undefined;
 }
 
-export function parseHash(hash: string): Route {
+/** The page the dashboard opens on (Emil, 23 Dec 2026): the Chart, unless the address is a push
+ * link (`/?push=am&t=A,B`), which is for Today. */
+const startPlace = (search: string): Place => (/[?&](push|t|screen)=/.test(search) ? "today" : "chart");
+
+export function parseHash(hash: string, search = window.location.search): Route {
   const raw = hash.replace(/^#\/?/, "");
   const [path, query = ""] = raw.split("?");
   const params = new URLSearchParams(query);
@@ -103,7 +107,7 @@ export function parseHash(hash: string): Route {
     }
     return { place, tab, params };
   }
-  const place = (PLACES.some((p) => p.id === head) ? head : "today") as Place;
+  const place = (PLACES.some((p) => p.id === head) ? head : startPlace(search)) as Place;
   const tabs = TABS[place];
   const tab = tabs.some(([id]) => id === sub) ? sub : (tabs[0]?.[0] ?? "");
   return { place, tab, params };

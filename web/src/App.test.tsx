@@ -25,7 +25,7 @@ const market = {
 
 let sent: Call[] = [];
 beforeEach(() => {
-  window.location.hash = "";
+  window.location.hash = "#/today"; // the start page is the Chart, which has its own tests
   window.localStorage.clear();
   sent = mockApi({
     "GET /api/market": market,
@@ -45,7 +45,7 @@ describe("App", () => {
     render(<App />);
     const places = screen.getByRole("navigation", { name: "Places" });
     expect(within(places).getAllByRole("link").map((a) => a.textContent)).toEqual([
-      "Today", "Chart", "Watchlists", "Screener", "Market", "Journal",
+      "Chart", "Today", "Watchlists", "Screener", "Market", "Journal",
     ]);
     expect(within(places).getByRole("button", { name: "More" })).toBeInTheDocument(); // Practice and Lab
     expect(within(places).getByText("Today")).toHaveAttribute("aria-current", "page");

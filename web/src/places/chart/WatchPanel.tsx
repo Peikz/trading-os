@@ -211,13 +211,13 @@ export function WatchTable({
                 {has("last") && <td className="r num">{price(r.last)}</td>}
                 {has("chg_pct") && <td className={`r num ${dir(r.chg_pct)}`}>{pct(r.chg_pct)}</td>}
                 {has("spark") && (
-                  <td className="c">
+                  <td className="c col-spark">
                     <Sparkline closes={sparks[r.ticker]} />
                   </td>
                 )}
-                {has("rvol") && <td className="r num">{r.rvol === null ? "–" : r.rvol.toFixed(1)}</td>}
+                {has("rvol") && <td className="r num col-rvol">{r.rvol === null ? "–" : r.rvol.toFixed(1)}</td>}
                 {has("setup") && (
-                  <td className="setup" title={r.setup}>
+                  <td className="setup col-setup" title={r.setup}>
                     {r.setup}
                   </td>
                 )}
