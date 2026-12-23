@@ -576,7 +576,7 @@ class TestTorrentFallback:
             ("2005-06", "2024-12", "old"),
         ]
 
-    def run(self, monkeypatch, items, have):
+    def run(self, monkeypatch, items, have, **options):
         """`have` = {infohash: [file names]}; any other infohash is a 404."""
 
         def fake_fetch(session, infohash):
@@ -586,7 +586,7 @@ class TestTorrentFallback:
 
         monkeypatch.setattr(wsb, "fetch_torrent", fake_fetch)
         monkeypatch.setattr(wsb, "torrent_files", lambda h: [(f"x/{n}", 7) for n in have[h]])
-        return wsb.item_sizes(items, None, wsb.all_months_torrents(self.xml))
+        return wsb.item_sizes(items, None, wsb.all_months_torrents(self.xml), **options)
 
     def test_missing_torrent_falls_back(self, monkeypatch):
         items = [
@@ -601,6 +601,21 @@ class TestTorrentFallback:
         items = [{"month": "2016-05", "kind": "comments", "infohash": "new"}]
         self.run(monkeypatch, items, {"new": ["RC_2016-04.zst"], "old": ["RC_2016-05.zst"]})
         assert items[0]["infohash"] == "old"
+
+    def test_archive_first_prefers_the_all_months_torrent(self, monkeypatch):
+        have = {"m24": ["RS_2024-11.zst"], "old": ["RS_2024-11.zst"], "m25": ["RS_2025-01.zst"]}
+
+        def items():
+            return [
+                {"month": "2024-11", "kind": "submissions", "infohash": "m24"},
+                {"month": "2025-01", "kind": "submissions", "infohash": "m25"},
+            ]
+
+        default, first = items(), items()
+        self.run(monkeypatch, default, have)
+        self.run(monkeypatch, first, have, archive_first=True)
+        assert [i["infohash"] for i in default] == ["m24", "m25"]
+        assert [i["infohash"] for i in first] == ["old", "m25"]  # no archive holds 2025-01
 
     def test_no_cover_raises(self, monkeypatch):
         items = [{"month": "2025-06", "kind": "comments", "infohash": "new"}]
