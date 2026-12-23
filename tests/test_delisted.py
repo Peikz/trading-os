@@ -244,6 +244,35 @@ def test_control_names_that_do_not_match_stop_the_fetch(held, tmp_path):
     assert {adj for _, adj, _ in client.calls} == {"raw"} and len(client.calls) == 1
 
 
+def test_check_says_why_names_differ(held, capsys):
+    raw_dir = held[1]
+    days = HELD["session_date"]
+    raw = pd.concat([HELD.assign(ticker="HELD"), RENAMED.assign(ticker="OLDN")])
+    raw = pd.concat([raw, LIVELY.assign(ticker="QZLIV")], ignore_index=True)
+    raw.loc[(raw["ticker"] == "HELD") & (raw["session_date"] == days[0]), "volume"] *= 1.005
+    raw.loc[(raw["ticker"] == "HELD") & (raw["session_date"] == days[1]), "volume"] *= 3
+    raw.loc[(raw["ticker"] == "HELD") & (raw["session_date"] == days[2]), "close"] += 1
+    kinds = dl.day_kinds(raw, raw_dir)
+    assert kinds.loc["HELD"].tolist() == [len(HELD) - 3, 0, 1, 1, 1, 0]
+    assert kinds.loc["OLDN", "other_ticker"] == len(RENAMED)
+    assert kinds.loc["QZLIV", "not_ours"] == len(LIVELY)
+
+    names = pd.DataFrame(
+        {
+            "ticker": ["HELD", "OLDN", "AAOLD"],
+            "delisted": pd.to_datetime(["2020-09-28", "2021-03-08", "2020-02-10"]),
+            "state": ["held", "missing", "missing"],
+            "verdict": ["", "already_held", "renamed_new"],
+        }
+    )
+    got = dl.check(Alpaca(), names, raw_dir)
+    assert got["held"]["names_that_differ"] == 0 and got["held"]["days"]["equal"] == len(HELD)
+    assert got["already_held"]["names_covered_95"] == 1
+    assert got["renamed_new"]["main_reason"] == {"not_ours": 1}
+    log = capsys.readouterr().out
+    assert not any(word in log for word in ("HELD", "OLDN", "AAOLD", "2020-", "2021-"))
+
+
 def test_iex_fallback_and_server_errors():
     names, waits = [["X"], pd.Timestamp("2020-06-29"), "raw", "2020-06-26"], []
     iex = Alpaca()

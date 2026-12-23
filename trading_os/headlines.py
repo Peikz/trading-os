@@ -1,10 +1,13 @@
 """News headlines for all US stocks from Alpaca's news history (Benzinga), a manual job.
 
-`count` reads sample days spread over the whole period and logs totals and an estimate; it
-saves nothing. `fetch` writes one file per calendar month (UTC) and hands each one to `upload`
-as soon as the month is complete, so a stopped run loses at most the month it was in; months
-already in the release are skipped. The current month, up to yesterday, gets the name
-`headlines_YYYY-MM_part.parquet`: it never counts as finished and is fetched again by the next run.
+`check` asks for a few weekdays in several ways (whole market at once, newest first, by ticker
+in groups) and logs how many items each way returns: it shows whether the plain request is
+complete. `count` reads sample days spread over the whole period and logs totals and an
+estimate. Both save nothing. `fetch` writes one file per calendar month (UTC) and hands each one
+to `upload` as soon as the month is complete, so a stopped run loses at most the month it was
+in; months already in the release are skipped. The current month, up to yesterday, gets the name
+`headlines_YYYY-MM_part.parquet`: it never counts as finished and is fetched again by the next
+run.
 
 Kept per item: id, created_at, updated_at, headline, source, symbols. No article text, summary,
 author or images: those fields never leave the response. Two things for whoever reads the files:
@@ -38,6 +41,8 @@ FIRST_MONTH = "2015-12"
 PER_MINUTE = 80  # Alpaca documents 200 a minute for the free plan; the live jobs share the key
 PAGE = 50  # the most items Alpaca returns per call
 SAMPLE_STEP = 257  # days between sample days; 257 = 5 mod 7, so all weekdays take turns
+CHECK_DAYS = ("2018-01-10", "2020-11-03", "2023-08-28", "2025-10-07")  # ordinary weekdays
+GROUP = 100  # tickers per request in `check`
 TRIES = 4  # per page, for server and connection errors (the client itself waits out a 429)
 
 
@@ -79,6 +84,7 @@ def window(
     first: dt.date,
     last: dt.date,
     sleep: Callable[[float], None] = time.sleep,
+    **extra: str,
 ) -> tuple[pd.DataFrame, int, int]:
     """Every item of the UTC days first..last, all pages: (items, duplicates dropped, calls).
     Raises when a page is missing, so a short window is never returned."""
@@ -88,7 +94,7 @@ def window(
         "limit": PAGE,
         "sort": "asc",
         "include_content": "false",
-    }
+    } | extra
     rows, tokens = [], set()
     while True:
         body = _page(client, params, sleep)
@@ -162,6 +168,34 @@ def count(
     return {"items": total, "calls": calls, "estimate": estimate, "minutes": minutes}
 
 
+def check(
+    client: AlpacaClient,
+    symbols: list[str],
+    days: tuple[str, ...] = CHECK_DAYS,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """The same days asked for in several ways. 0 = the plain request misses nothing, 1 = it does.
+    Logs counts only and saves nothing."""
+    groups = [",".join(symbols[k : k + GROUP]) for k in range(0, len(symbols), GROUP)]
+    missed = 0
+    for k, text in enumerate(days, 1):
+        day = dt.date.fromisoformat(text)
+        plain, _, pages = window(client, day, day, sleep)
+        newest, _, _ = window(client, day, day, sleep, sort="desc")
+        parts = [window(client, day, day, sleep, symbols=group)[0] for group in groups]
+        by_ticker = set().union(*(set(part["id"]) for part in parts))
+        have = set(plain["id"])
+        untagged = int((plain["symbols"] == "").sum())
+        lost = len(by_ticker - have)
+        missed += lost
+        status(
+            f"Headlines check: day {k} of {len(days)}: plain {len(have)} ({pages} pages, "
+            f"{untagged} without a ticker), newest first {len(newest)}, by ticker "
+            f"{len(by_ticker)}, of these not in plain {lost}"
+        )
+    return 1 if missed else 0
+
+
 def fetch(
     client: AlpacaClient,
     todo: list[tuple[str, dt.date, dt.date]],
@@ -231,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     from trading_os.logsafe import run_guarded
 
     parser = argparse.ArgumentParser(description="News headlines for all US stocks (Alpaca)")
-    parser.add_argument("mode", choices=["count", "fetch"])
+    parser.add_argument("mode", choices=["check", "count", "fetch"])
     parser.add_argument("--first", default=FIRST_MONTH, help="first month, YYYY-MM")
     parser.add_argument("--last", default="", help="last month, YYYY-MM (empty: up to yesterday)")
     parser.add_argument("--existing", type=Path, help="fetch: file names already in the release")
@@ -251,6 +285,12 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         client = AlpacaClient(key, secret, PER_MINUTE)
         until = yesterday(dt.datetime.now(dt.UTC))
+        if args.mode == "check":
+            found = {a["symbol"] for a in client.assets("active") if a.get("tradable")}
+            symbols = sorted(s for s in found if s.isalpha())
+            status(f"Headlines check: {len(symbols)} tickers")
+            check(client, symbols)
+            return 0
         if args.mode == "count":
             count(client, until)
             return 0

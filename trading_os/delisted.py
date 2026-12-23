@@ -49,6 +49,8 @@ MIN_COMPARE = 5  # fewer comparable days than this: cannot tell whether we alrea
 CONTROLS, CONTROL_MIN = 100, 0.9  # known names fetched first; this share must come out equal
 LIST_STALE_DAYS = 45  # a name without a date that still traded this near the list's date
 PER_MINUTE = 180  # AlpacaClient's own pace
+CHECK_PER_MINUTE = 100  # `check` may run beside the price alerts
+KINDS = ["equal", "other_ticker", "volume_1pct", "volume", "price", "not_ours"]
 BAR_COLUMNS = ["session_date", "ticker", "open", "high", "low", "close", "volume", "vwap", "trades"]
 REASONS = {
     "no_bars": "Alpaca sent nothing",
@@ -321,6 +323,66 @@ def control_share(client: AlpacaClient, held: pd.DataFrame, raw_dir: Path) -> tu
     return len(sample), float(good.sum() / len(sample))
 
 
+def day_kinds(raw: pd.DataFrame, files_dir: Path) -> pd.DataFrame:
+    """Per ticker, its comparable days by what our files hold: equal; equal under another ticker;
+    same close but the volume within 1 % or further off; another close; no bar at all."""
+    new, parts = _prints(raw, "close", "volume"), []
+    for year, part in new.groupby(new["session_date"].dt.year):
+        paths = sorted(Path(files_dir).glob(f"raw*_{year}.parquet"))
+        if not paths:
+            continue  # before Alpaca's first year
+        columns = [*BAR_KEY, "raw_close", "raw_volume"]
+        old = pd.concat([pd.read_parquet(p, columns=columns) for p in paths], ignore_index=True)
+        old = _prints(old, "raw_close", "raw_volume")
+        anywhere = old[["session_date", "c", "v"]].drop_duplicates().assign(seen=True)
+        part = part.merge(anywhere, on=["session_date", "c", "v"], how="left")
+        own = old.drop_duplicates(BAR_KEY)
+        part = part.merge(own, on=BAR_KEY, how="left", suffixes=("", "_own"))
+        off = (part["v"] / part["v_own"] - 1).abs()
+        same_close = part["c"] == part["c_own"]
+        part["kind"] = np.select(
+            [
+                same_close & (off == 0),
+                part["seen"].notna(),
+                same_close & (off <= 0.01),
+                same_close,
+                part["c_own"].notna(),
+            ],
+            KINDS[:-1],
+            KINDS[-1],
+        )
+        parts.append(part[["ticker", "kind"]])
+    if not parts:
+        return pd.DataFrame(columns=KINDS, dtype=int)
+    days = pd.concat(parts, ignore_index=True)
+    return pd.crosstab(days["ticker"], days["kind"]).reindex(columns=KINDS, fill_value=0)
+
+
+def check(client: AlpacaClient, names: pd.DataFrame, files_dir: Path) -> dict[str, dict]:
+    """Asks again for the names we hold and for those `fetch` left out as doubles, and logs why
+    they differ from our files (`files_dir`: old and new raw files). Counts only, saves nothing."""
+    groups = {
+        "held": names[names["state"] == "held"],
+        **{v: names[names["verdict"] == v] for v in ("already_held", "renamed_new")},
+    }
+    result = {}
+    for label, group in groups.items():
+        kinds = day_kinds(last_stretch(fetch_names(client, group, "raw")), files_dir)
+        days = kinds.sum(axis=1)
+        covered = (kinds["equal"] + kinds["other_ticker"]) / days
+        odd = kinds[(kinds["equal"] < 0.95 * days) if label == "held" else (covered < 0.95)]
+        result[label] = {
+            "names": len(group),
+            "without_bars": len(group) - len(kinds),
+            "days": kinds.sum().to_dict(),
+            "names_covered_95": int((covered >= 0.95).sum()),
+            "names_that_differ": len(odd),
+            "main_reason": odd.drop(columns="equal").idxmax(axis=1).value_counts().to_dict(),
+        }
+        status(f"Delisted check: {label}: {result[label]}")
+    return result
+
+
 # --------------------------------------------------------------------------- the fetch step
 
 
@@ -465,12 +527,15 @@ def main(argv: list[str] | None = None) -> int:
     from trading_os.logsafe import run_guarded
 
     parser = argparse.ArgumentParser(description="Missing delisted stocks (daily bars)")
-    parser.add_argument("mode", choices=["count", "fetch"])
+    parser.add_argument("mode", choices=["count", "fetch", "check"])
     parser.add_argument("--tickers", type=Path, required=True, help="Massive's ticker list")
     parser.add_argument("--bars", type=Path, required=True, help="the bars-alpaca files")
     parser.add_argument("--raw-dir", type=Path, help="the bars-alpaca-raw files (fetch)")
     parser.add_argument("--out", type=Path, help="folder for the new files (fetch)")
+    parser.add_argument("--names", type=Path, help="names.parquet of an earlier fetch (check)")
     args = parser.parse_args(argv)
+    if args.mode == "check" and not (args.raw_dir and args.names):
+        parser.error("check needs --raw-dir and --names")
     if args.mode == "fetch" and not (args.raw_dir and args.out):
         parser.error("fetch needs --raw-dir and --out")
 
@@ -480,6 +545,10 @@ def main(argv: list[str] | None = None) -> int:
         if not key or not secret:
             status("Delisted: ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY not set")
             return 1
+        if args.mode == "check":
+            client = AlpacaClient(key, secret, CHECK_PER_MINUTE)
+            check(client, pd.read_parquet(args.names), args.raw_dir)
+            return 0
         client = AlpacaClient(key, secret, PER_MINUTE)
         massive = pd.read_parquet(args.tickers)
         if args.mode == "count":
