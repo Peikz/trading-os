@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import math
 import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -204,6 +205,48 @@ def _day(x) -> str:
     return pd.Timestamp(x).strftime("%Y-%m-%d")
 
 
+MAX_PANES = 3
+# Panes under the price: id -> (name, formula, guide lines). "rs" is the stock against QQQ, and
+# "f:<formula>" is your own formula.
+PANES: dict[str, tuple[str, str, list[float]]] = {
+    "rs": ("RS vs QQQ", "", []),
+    "rsi": ("RSI 14", "RSI14", [30, 70]),
+    "macd": ("MACD 12-26", "MACD12.26", [0]),
+    "stoc": ("Stochastic 14-3", "STOC14.3", [20, 80]),
+    "atr": ("ATR %", "100 * ATR14 / C", []),
+}
+
+
+def pane_lines(data: pd.DataFrame, picked: list[str], bench: pd.DataFrame | None) -> list[dict]:
+    """The picked panes on the bars shown: name, points (one per bar, None where unknown), guide
+    lines, and what is wrong with an own formula. A yes/no formula is drawn as 1 and 0."""
+    out = []
+    for pane in picked[:MAX_PANES]:
+        own = pane.startswith("f:")
+        if not own and pane not in PANES:
+            continue
+        name, text, guides = (pane[2:], pane[2:], []) if own else PANES[pane]
+        item = {"id": pane, "name": name, "guides": guides, "values": [], "error": None}
+        out.append(item)
+        if pane == "rs":
+            found = chart_series.indicator_lines(data, ["RS vs QQQ"], bench=bench)
+            at = {p["time"]: p["value"] for p in found[0]["pts"]} if found else {}
+            item["values"] = [at.get(t) for t in data["time"]]
+            if not at:
+                item["error"] = "No QQQ bars to compare with."
+            continue
+        try:
+            node = formulas.parse(text)
+            values = formula_bars.on_chart(node, data)
+        except formulas.FormulaError as exc:
+            item["error"] = str(exc)
+            continue
+        if node.yes_no:
+            values = abs(values)  # true is -1 in TC2000
+        item["values"] = [float(f"{v:.6g}") if math.isfinite(v) else None for v in values]
+    return out
+
+
 def payload(
     daily: pd.DataFrame,
     *,
@@ -216,26 +259,31 @@ def payload(
     anchors: Mapping[str, Any] | None = None,
     marks: list[Mapping] | None = None,
     formula: str | None = None,
+    panes: list[str] | None = None,
+    bench: pd.DataFrame | None = None,
 ) -> dict:
     """A stock's chart as Lightweight Charts series: candles (with volume), MA/EMA lines,
     anchored VWAPs, saved trend lines (daily bars only, each with its mark id, extended to the
     last bar when saved so), markers for scan hits and fills, and the price levels. `sessions`:
     the bars shown at first (all are sent, so you can scroll back). `formula`: a yes/no formula
-    (`trading_os.formulas`), a dot over every shown bar where it was true."""
+    (`trading_os.formulas`), a dot over every shown bar where it was true.
+    `panes`: what to draw under the price (`pane_lines`); `bench`: QQQ's daily bars."""
     data = daily.sort_values("session_date").reset_index(drop=True)
     if data.empty:
         return {"candles": [], "lines": [], "avwaps": [], "trend": [], "markers": [],
-                "levels": [], "visible": None, "formula": None}  # fmt: skip
+                "levels": [], "visible": None, "formula": None, "panes": []}  # fmt: skip
     if fills is not None and "session_date" not in fills and "trade_date" in fills:
         fills = fills.rename(columns={"trade_date": "session_date"})
     coarse = timeframe in ("Weekly", "Monthly")  # not daily: no AVWAPs or trend lines
     if timeframe == "Weekly":
         data = chart_series.weekly(data)
         hits, fills = to_weeks(hits, data), to_weeks(fills, data)
+        bench = chart_series.weekly(bench) if bench is not None and len(bench) else bench
         sessions = sessions // 5 if sessions else None
     elif timeframe == "Monthly":  # as on the Streamlit Chart page (Emil, 4 Nov 2026)
         data = chart_series.monthly(data)
         hits, fills = to_weeks(hits, data, "M"), to_weeks(fills, data, "M")
+        bench = chart_series.monthly(bench) if bench is not None and len(bench) else bench
         sessions = max(sessions // 21, 12) if sessions else None
     data["time"] = [_day(d) for d in data["session_date"]]
     candles = [
@@ -339,6 +387,7 @@ def payload(
         "levels": out_levels,
         "visible": {"from": first, "to": data["time"].iloc[-1]} if first else None,
         "formula": formula_info,
+        "panes": pane_lines(data, panes or [], bench),
     }
 
 

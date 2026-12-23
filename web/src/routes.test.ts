@@ -2,12 +2,14 @@ import { hrefFor, parseHash, stockLink } from "./routes";
 
 describe("routes", () => {
   it("reads the seven places and their tabs, the first tab by default", () => {
-    expect(parseHash("")).toMatchObject({ place: "today", tab: "" });
+    expect(parseHash("")).toMatchObject({ place: "chart", tab: "" });
+    expect(parseHash("", "?push=am&t=WZQW")).toMatchObject({ place: "today" }); // a push link
+    expect(parseHash("#/today")).toMatchObject({ place: "today" });
     expect(parseHash("#/market/sectors")).toMatchObject({ place: "market", tab: "sectors" });
     expect(parseHash("#/journal")).toMatchObject({ place: "journal", tab: "notes" });
     expect(parseHash("#/practice")).toMatchObject({ place: "practice", tab: "" });
     expect(parseHash("#/lab/nope")).toMatchObject({ place: "lab", tab: "research" });
-    expect(parseHash("#/nowhere")).toMatchObject({ place: "today" });
+    expect(parseHash("#/nowhere")).toMatchObject({ place: "chart" });
   });
 
   it("sends the twelve old page addresses to their place and tab", () => {

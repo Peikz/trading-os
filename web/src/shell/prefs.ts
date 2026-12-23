@@ -51,7 +51,7 @@ export function usePref<T>(key: string, fallback: T): [T, (v: T) => void] {
 }
 
 /** The Chart's arrows and lines, one tap each (the Chart's symbol bar and the phone tools row). */
-export const CHART_SHOW = { hits: true, fills: true, levels: true };
+export const CHART_SHOW = { hits: true, fills: true, levels: true, comments: true };
 export type ChartShow = typeof CHART_SHOW;
 
 /** The arrow keys, J and K step through the list (Settings). On unless switched off. */
@@ -65,6 +65,12 @@ export const manualRunsOn = () => readPref<boolean>("manual-runs", true);
 
 /** The formula whose dots the Chart shows, and the Screener's last one (offered there). */
 export const CHART_FORMULA_KEY = "chart-formula";
+/** What the Chart shows under the price, the second chart, and which side panels are open. */
+export const CHART_PANES_KEY = "chart-panes";
+export const CHART_SECOND_KEY = "chart-second";
+export const CHART_SIDES_KEY = "chart-sides";
+export const MAX_PANES = 3; // as in trading_os/chart_view.py
+
 export const LAST_FORMULA_KEY = "last-formula";
 
 /** The stocks of the Screener's last result, for the Chart's "Last screener result" list. */

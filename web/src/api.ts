@@ -463,6 +463,8 @@ export interface ChartData {
   visible: { from: string; to: string } | null;
   /** Your formula's dots: on how many of the bars it could be worked out on, or what is wrong. */
   formula?: { true: number; known: number; error: string | null } | null;
+  /** What is drawn under the price; `values` has one entry per candle. */
+  panes?: ChartPane[];
   quick_anchors: Record<string, string>;
   marks: Row[];
   dates: string[];
@@ -472,8 +474,38 @@ export interface ChartData {
   labels?: Record<string, string> | null;
 }
 
+export interface ChartPane {
+  id: string;
+  name: string;
+  values: (number | null)[];
+  guides: number[];
+  error: string | null;
+}
+
+/** The stock panel's facts: in groups, a value we don't have is null. */
+export interface StockFacts {
+  ticker: string;
+  known: boolean;
+  session: string | null;
+  groups: { title: string; rows: { label: string; value: number | string | null; kind: string; note: string | null }[] }[];
+}
+
+/** EPS and sales as filed with SEC, newest quarter first; growth in % against a year earlier. */
+export interface StockQuarters {
+  ticker: string;
+  filed_to: string | null;
+  rows: {
+    quarter: string;
+    period_end: string;
+    eps: number | null;
+    eps_growth: number | null;
+    sales: number | null;
+    sales_growth: number | null;
+  }[];
+}
+
 export interface ChartNotes {
-  notes: { note_id: string; note_date: string; text: string; written: string | null; edited: string | null }[];
+  notes: { note_id: string; note_date: string; text: string; written: string | null; edited: string | null; price?: number | null }[];
   daily: { note_date: string; text: string; also: string[] }[];
 }
 
@@ -941,6 +973,10 @@ export interface ChartQuery {
   anchors: string[];
   /** Dots on the bars where this yes/no formula was true. */
   formula?: string;
+  /** Under the price: ids of `chart_view.PANES`, or "f:" and your own formula. */
+  panes?: string[];
+  /** Your comments on the chart (drawn by the page, not asked from the API). */
+  comments?: boolean;
 }
 
 export const INDICATORS = [
@@ -1097,6 +1133,7 @@ export const api = {
       anchors: q.anchors.join(","),
       ...(q.formula ? { formula: q.formula } : {}),
     });
+    for (const x of q.panes ?? []) p.append("pane", x);
     return request<ChartData>(`/api/chart/${enc(ticker)}?${p}`);
   },
   addLine: (ticker: string, body: { x0: string; y0: number; x1: string; y1: number; label?: string; extend: boolean }) =>
@@ -1108,8 +1145,10 @@ export const api = {
   removeMark: (ticker: string, id: string) =>
     request<{ removed: string }>(`/api/chart/${enc(ticker)}/marks/${enc(id)}`, { method: "DELETE" }),
   chartNotes: (ticker: string) => request<ChartNotes>(`/api/chart/${enc(ticker)}/notes`),
-  addChartNote: (ticker: string, text: string, day: string) =>
-    post<ChartNotes & { note_id: string }>(`/api/chart/${enc(ticker)}/notes`, { text, day }),
+  addChartNote: (ticker: string, text: string, day: string, price?: number) =>
+    post<ChartNotes & { note_id: string }>(`/api/chart/${enc(ticker)}/notes`, price === undefined ? { text, day } : { text, day, price }),
+  stockFacts: (ticker: string) => request<StockFacts>(`/api/chart/${enc(ticker)}/facts`),
+  stockQuarters: (ticker: string) => request<StockQuarters>(`/api/chart/${enc(ticker)}/quarters`),
   editChartNote: (ticker: string, id: string, text: string, day: string) =>
     post<ChartNotes>(`/api/chart/${enc(ticker)}/notes/${enc(id)}`, { text, day }, "PUT"),
   removeChartNote: (ticker: string, id: string) =>

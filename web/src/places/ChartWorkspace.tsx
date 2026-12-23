@@ -1,4 +1,6 @@
-// The Chart workspace (UX round 1, 18 Nov 2026), after TradingView and Finviz: one active stock
+// The Chart workspace, the page the dashboard opens on (23 Dec 2026): on a wide window the list is
+// left, the chart in the middle and the stock panel right; "." hides both sides. First built in
+// UX round 1 (18 Nov 2026), after TradingView and Finviz: one active stock
 // (`#/chart?s=TICKER&list=ID`), the chart dominant, a list beside it to step through, and a
 // bottom panel with the stock's plan, notes, position and journal. Up/Down (or J/K) move to the
 // next stock on the list and the chart changes without a page load. On a phone the list is a
@@ -8,12 +10,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type ChartData, type ChartQuery, type TrendLine } from "../api";
 import { DrawChart, type Point, type Tool } from "../components/DrawChart";
 import { setActive, syncFromRoute, useActive } from "../shell/active";
-import { CHART_FORMULA_KEY, CHART_SHOW, readPref, useArrowKeys, writePref } from "../shell/prefs";
+import { CHART_FORMULA_KEY, CHART_PANES_KEY, CHART_SECOND_KEY, CHART_SHOW, CHART_SIDES_KEY, readPref, useArrowKeys, usePref, writePref } from "../shell/prefs";
 import { nameOf, useNames } from "../shell/symbols";
 import { ALL, chartListOf, useRunPick, useTodayRuns } from "../shell/todayRun";
 import { PHONE, typing, useMedia } from "../ui/kit";
 import { BottomPanel } from "./chart/BottomPanel";
+import { CommentBox, type OpenComment, useComments } from "./chart/Comments";
 import { type SortKey, sortRows, useChartList, useChartLists, useListView } from "./chart/lists";
+import { type Frame, SecondChart } from "./chart/SecondChart";
 import { PhoneHeader, SymbolBar, ToolRail, ToolsRow } from "./chart/SymbolBar";
 import { ColumnsMenu, ListFilter, ListPicker, PhoneList, Sheet, WatchTable } from "./chart/WatchPanel";
 import { GREEN } from "./today/WatchNote";
@@ -30,6 +34,8 @@ const FIRST_QUERY: ChartQuery = {
 };
 
 const CHART_SHOW_KEY = "chart-show";
+/** Wide enough for the list, the chart and the stock panel side by side. */
+const WIDE = "(min-width: 1200px)";
 
 function useWatching(symbol: string) {
   const [on, setOn] = useState(false);
@@ -60,6 +66,7 @@ function useWatching(symbol: string) {
 
 export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   const phone = useMedia(PHONE);
+  const wide = useMedia(WIDE);
   const active = useActive();
   useEffect(() => syncFromRoute(params), [params]);
 
@@ -144,16 +151,29 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   );
 
   // The chart
-  const [q, setQ] = useState<ChartQuery>(() => ({ ...FIRST_QUERY, ...readPref(CHART_SHOW_KEY, CHART_SHOW), formula: readPref(CHART_FORMULA_KEY, "") }));
+  const [q, setQ] = useState<ChartQuery>(() => ({ ...FIRST_QUERY, ...readPref(CHART_SHOW_KEY, CHART_SHOW), formula: readPref(CHART_FORMULA_KEY, ""), panes: readPref<string[]>(CHART_PANES_KEY, []) }));
+  useEffect(() => writePref(CHART_PANES_KEY, q.panes ?? []), [q.panes]);
   useEffect(() => writePref(CHART_FORMULA_KEY, q.formula ?? ""), [q.formula]);
-  useEffect(() => writePref(CHART_SHOW_KEY, { hits: q.hits, fills: q.fills, levels: q.levels }), [q.hits, q.fills, q.levels]);
+  useEffect(() => writePref(CHART_SHOW_KEY, { hits: q.hits, fills: q.fills, levels: q.levels, comments: q.comments !== false }), [q.hits, q.fills, q.levels, q.comments]);
   const [data, setData] = useState<ChartData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("none");
   const [flash, setFlash] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
-  const [sideOpen, setSideOpen] = useState(true);
-  const [bottomOpen, setBottomOpen] = useState(true);
+  const [sides, setSides] = usePref(CHART_SIDES_KEY, { list: true, stock: true });
+  const { list: sideOpen, stock: bottomOpen } = sides;
+  const [second, setSecond] = usePref<{ on: boolean; frame: Frame }>(CHART_SECOND_KEY, { on: false, frame: "Weekly" });
+  // "." gives the chart the whole width and brings the panels back
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "." || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+      const all = !sideOpen && !bottomOpen;
+      setSides({ list: all, stock: all });
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sideOpen, bottomOpen, setSides]);
   const watching = useWatching(symbol);
 
   useEffect(() => {
@@ -179,6 +199,26 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   useEffect(() => {
     if (watching.message) setFlash(watching.message);
   }, [watching.message]);
+
+  // Comments: the box that is open belongs to the stock it was opened on
+  const { comments, dayOf, reload: reloadNotes } = useComments(symbol, data?.ticker === symbol ? data.candles : undefined);
+  const [writing, setWriting] = useState<OpenComment | null>(null);
+  const [notesVersion, setNotesVersion] = useState(0); // the Notes tab reads again after a comment
+  useEffect(() => setWriting(null), [symbol]);
+  const closeComment = () => {
+    setWriting(null);
+    setNotesVersion((v) => v + 1);
+  };
+  const startComment = (at: Point) => {
+    setWriting({ key: `${at.time}|${at.price}|${Date.now()}`, id: null, day: at.time, at, text: "" });
+    setTool("none");
+  };
+  const openComment = (id: string) => {
+    const c = comments.find((x) => x.id === id);
+    if (!c) return;
+    const high = data?.candles.find((k) => k.time === c.time)?.high ?? 0;
+    setWriting({ key: id, id, day: dayOf(id) ?? c.time, at: { time: c.time, price: c.price ?? high }, text: c.text });
+  };
 
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   const fail = (e: Error) => setFlash(`Error: ${e.message}`);
@@ -213,7 +253,11 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
     watching: watching.on,
     onWatch: watching.toggle,
     sideOpen,
-    onSide: () => setSideOpen((o) => !o),
+    onSide: () => setSides({ list: !sideOpen, stock: bottomOpen }),
+    stockOpen: wide ? bottomOpen : null,
+    onStock: () => setSides({ list: sideOpen, stock: !bottomOpen }),
+    second: second.on,
+    onSecond: () => setSecond({ ...second, on: !second.on }),
   };
   const toolsOn = daily && fresh;
 
@@ -223,7 +267,39 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
       {listError && <p className="error ws-note">{listError}</p>}
       {!symbol && !error && <p className="muted ws-empty">{loadingList ? "Loading the list…" : "Pick a stock from the list, or press / to search."}</p>}
       {data && data.candles.length > 0 && (
-        <DrawChart data={data} height="fill" markerText={false} tool={toolsOn ? tool : "none"} onDraw={draw} onMove={move} onErase={erase} />
+        <DrawChart
+          data={data}
+          height="fill"
+          markerText={false}
+          tool={toolsOn ? tool : "none"}
+          onDraw={draw}
+          onMove={move}
+          onErase={erase}
+          onRemovePane={(id) => setQ((x) => ({ ...x, panes: (x.panes ?? []).filter((p) => p !== id) }))}
+          comments={q.comments === false ? undefined : comments}
+          onComment={startComment}
+          onOpenComment={openComment}
+          box={
+            writing && fresh
+              ? {
+                  at: writing.at,
+                  body: (
+                    <CommentBox
+                      key={writing.key}
+                      symbol={symbol}
+                      open={writing}
+                      onSaved={reloadNotes}
+                      onClose={closeComment}
+                      onRemoved={() => {
+                        reloadNotes();
+                        closeComment();
+                      }}
+                    />
+                  ),
+                }
+              : null
+          }
+        />
       )}
       {data && fresh && data.candles.length === 0 && <p className="muted ws-empty">No daily bars for {symbol} in the data repo yet.</p>}
       {flash && (
@@ -238,8 +314,10 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
       symbol={symbol}
       data={data}
       row={row}
+      side={wide && !phone}
+      notesVersion={notesVersion}
       open={bottomOpen}
-      onToggle={() => setBottomOpen((o) => !o)}
+      onToggle={() => setSides({ list: sideOpen, stock: !bottomOpen })}
       onMessage={setFlash}
       onSaved={reload}
     />
@@ -267,9 +345,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
     <div className="ws">
       <h1 className="sr-only">Chart</h1>
       <SymbolBar {...bar} />
-      <div className={`ws-main${sideOpen ? "" : " no-side"}`}>
-        <ToolRail tool={tool} onTool={setTool} enabled={toolsOn} />
-        {chart}
+      <div className={`ws-main${sideOpen ? "" : " no-side"}${wide ? " wide" : ""}`}>
         {sideOpen && (
           <aside className="ws-side" aria-label="List panel">
             <div className="ws-side-head">
@@ -292,8 +368,14 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
             />
           </aside>
         )}
+        <ToolRail tool={tool} onTool={setTool} enabled={toolsOn} />
+        <div className="ws-charts">
+          {chart}
+          {second.on && <SecondChart symbol={symbol} q={q} frame={second.frame} onFrame={(frame) => setSecond({ on: true, frame })} version={version} />}
+        </div>
+        {wide && bottomOpen && bottom}
       </div>
-      {bottom}
+      {!wide && bottom}
     </div>
   );
 }

@@ -11,15 +11,23 @@ from __future__ import annotations
 
 import datetime as dt
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from api.pages import Context, _frame
 from api.serialize import scalar
-from trading_os import board_data, chart_marks, chart_view, daily_notes, my_watchlists, stock_notes
+from trading_os import (
+    board_data,
+    chart_marks,
+    chart_view,
+    daily_notes,
+    my_watchlists,
+    stock_facts,
+    stock_notes,
+)
 
 CHART_NOTE = (
     "Drag to pan, scroll or pinch to zoom. On the daily bars the ✏️ line tool draws a trend line "
@@ -46,6 +54,7 @@ class AnchorIn(BaseModel):
 class NoteIn(BaseModel):
     text: str
     day: dt.date | None = None
+    price: float | None = Field(None, gt=0)  # a comment on the chart sits at a price
 
 
 def _ticker(raw: str) -> str:
@@ -77,6 +86,7 @@ def register(app: FastAPI, ctx: Context) -> None:
         levels: bool = True,
         anchors: str = "",
         formula: str = "",
+        pane: Annotated[list[str] | None, Query(max_length=chart_view.MAX_PANES)] = None,
     ) -> dict:
         """One stock's chart (`chart_view.payload`), the anchors to choose from, the notes."""
         t = _ticker(ticker)
@@ -99,6 +109,8 @@ def register(app: FastAPI, ctx: Context) -> None:
             anchors=picked | choices["saved"],
             marks=line_marks,
             formula=formula,
+            panes=pane or [],
+            bench=chart_view.bars(ctx.root(), "QQQ", period) if "rs" in (pane or []) else None,
         )
         eod = next((r for r in ctx.runs() if r.slot == "eod" and r.universe.exists()), None)
         exchange = ctx.exchanges(str(eod.universe)).get(t) if eod else None
@@ -186,6 +198,7 @@ def register(app: FastAPI, ctx: Context) -> None:
                     "note_id": n["note_id"],
                     "note_date": scalar(n["note_date"]),
                     "text": n["text"],
+                    "price": scalar(n.get("price")),
                     "written": scalar(pd.Timestamp(created).date())
                     if created is not None
                     else None,
@@ -209,7 +222,7 @@ def register(app: FastAPI, ctx: Context) -> None:
     def chart_note_add(ticker: str, body: NoteIn) -> dict:
         if not body.text.strip():
             raise HTTPException(400, "The note is empty.")
-        note_id = stock_notes.add(ctx.root(), _ticker(ticker), body.text, body.day)
+        note_id = stock_notes.add(ctx.root(), _ticker(ticker), body.text, body.day, body.price)
         return chart_notes(ticker) | {"note_id": note_id}
 
     def note_known(t: str, note_id: str) -> None:
@@ -232,6 +245,19 @@ def register(app: FastAPI, ctx: Context) -> None:
         note_known(t, note_id)
         stock_notes.remove(ctx.root(), note_id)
         return chart_notes(ticker)
+
+    # --- the stock panel: facts for any stock, and its last quarters
+
+    @app.get("/api/chart/{ticker}/facts")
+    def chart_facts(ticker: str) -> dict:
+        eod = next((r for r in ctx.runs() if r.slot == "eod" and r.universe.exists()), None)
+        table = read(str(eod.universe)) if eod else pd.DataFrame(columns=["ticker"])
+        return stock_facts.facts(ctx.root(), table, _ticker(ticker))
+
+    @app.get("/api/chart/{ticker}/quarters")
+    def chart_quarters(ticker: str) -> dict:
+        """The last 8 quarters of EPS and sales as filed with SEC."""
+        return stock_facts.quarters(ctx.root(), _ticker(ticker))
 
     # --- minute bars
 

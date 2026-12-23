@@ -335,3 +335,96 @@ def test_strategy_rules_serialize_numpy_numbers():
 
     found = {"rows": [{"trades": np.int64(3), "mean_r": np.float64(0.5)}], "n": np.int32(2)}
     assert scalar(found) == {"rows": [{"trades": 3, "mean_r": 0.5}], "n": 2}
+
+
+def test_a_comment_keeps_its_price_until_it_moves_to_another_day(client):  # noqa: F811
+    body = {"text": "held here", "day": "2026-06-10", "price": 12.5}
+    [note] = client.post(f"/api/chart/{A}/notes", json=body).json()["notes"]
+    assert note["price"] == 12.5
+    url = f"/api/chart/{A}/notes/{note['note_id']}"
+    [same] = client.put(url, json={"text": "held twice", "day": "2026-06-10"}).json()["notes"]
+    assert (same["text"], same["price"]) == ("held twice", 12.5)
+    [moved] = client.put(url, json={"text": "held twice", "day": "2026-06-11"}).json()["notes"]
+    assert moved["price"] is None
+    assert client.post(f"/api/chart/{A}/notes", json=body | {"price": 0}).status_code == 422
+
+
+def test_notes_from_before_comments_have_no_price(tmp_path):
+    folder = stock_notes.folder(tmp_path) / "2026"
+    folder.mkdir(parents=True)
+    old = {"note_id": "n1", "action": "add", "ticker": A, "note_date": dt.date(2026, 6, 1),
+           "text": "old", "saved_ts": pd.Timestamp("2026-06-01", tz="UTC")}  # fmt: skip
+    pd.DataFrame([old]).to_parquet(folder / "a.parquet")
+    assert stock_notes.current(tmp_path, A)["price"].isna().all()
+
+
+def test_panes_under_the_price(client):  # noqa: F811
+    query = "pane=rsi&pane=atr&pane=f:C%20%3E%20C1"
+    out = client.get(f"/api/chart/{A}?{query}").json()
+    rsi, atr, own = out["panes"]
+    n = len(out["candles"])
+    assert [len(p["values"]) for p in out["panes"]] == [n, n, n]
+    assert rsi["guides"] == [30, 70] and rsi["values"][5] is None
+    assert own["name"] == "C > C1" and set(own["values"]) <= {None, 0.0, 1.0}
+    # ATR %, by hand: the average true range of the last 14 bars over the close
+    c = out["candles"]
+    true = [
+        max(b["high"], a["close"]) - min(b["low"], a["close"])
+        for a, b in zip(c[-15:-1], c[-14:], strict=True)
+    ]
+    want = 100 * sum(true) / 14 / c[-1]["close"]
+    assert atr["values"][-1] == pytest.approx(want, rel=1e-4)
+    wrong = client.get(f"/api/chart/{A}?pane=f:C%20%3E").json()["panes"][0]
+    assert wrong["error"] and wrong["values"] == []
+    assert client.get(f"/api/chart/{A}?pane=rs&pane=rsi&pane=atr&pane=macd").status_code == 422
+
+
+def test_facts_for_a_stock_and_for_one_we_do_not_have(tmp_path):
+    from trading_os import stock_facts
+
+    folder = tmp_path / "data" / "short_interest"
+    folder.mkdir(parents=True)
+    si = {"ticker": [A], "si_date": ["2026-11-30"], "dtc": [3.5]}
+    pd.DataFrame(si).to_parquet(folder / "2026-11-30.parquet")
+    universe = pd.DataFrame(
+        {"ticker": [A], "session_date": [dt.date(2026, 12, 22)], "rs_pct": [91.0],
+         "fund_own": [0.62], "industry_rank": [4], "industry_of": [112],
+         "earnings_date_next": [pd.Timestamp("2027-01-14")], "eps_growth_q": [float("nan")]}
+    )  # fmt: skip
+    out = stock_facts.facts(tmp_path, universe, A)
+    got = {r["label"]: (r["value"], r["note"]) for g in out["groups"] for r in g["rows"]}
+    assert out["known"] and out["session"] == "2026-12-22"
+    assert got["RS (1-99)"] == (91.0, None)
+    assert got["Held by funds"] == (62.0, None)
+    assert got["Industry rank"] == (4.0, "of 112")
+    assert got["Days to cover (shorts)"] == (3.5, "2026-11-30")
+    assert got["Next report"] == ("2027-01-14", None)
+    assert got["EPS, last quarter vs a year ago"] == (None, None)
+    other = stock_facts.facts(tmp_path, universe, B)
+    assert not other["known"] and other["session"] is None
+
+
+def test_quarters_newest_first_with_the_growth_on_a_year(tmp_path, monkeypatch):
+    from trading_os import stock_facts
+
+    release = tmp_path / "sec-10y"
+    release.mkdir()
+    monkeypatch.setattr(stock_facts.chart_view, "release", lambda d, tag, p: tmp_path / tag)
+    ends = [dt.date(2026, 3, 31), dt.date(2026, 6, 30)]
+    pd.DataFrame(
+        {"cik": 7, "fiscal_year": 2026, "fiscal_quarter": [1, 2], "period_end": ends,
+         "filed": [dt.date(2026, 5, 1), dt.date(2026, 8, 1)], "eps": [0.2, 0.3],
+         "eps_prior": [-0.1, 0.2], "revenue": [100.0, 150.0], "revenue_prior": [80.0, 100.0]}
+    ).to_parquet(release / "quarterly.parquet")  # fmt: skip
+    # The ticker was another company's until 2020: only today's owner counts
+    pd.DataFrame(
+        {"ticker": [A, A], "cik": pd.array([5, 7], dtype="Int64"),
+         "valid_from": [None, dt.date(2021, 1, 1)], "valid_to": [dt.date(2020, 1, 1), None]}
+    ).to_parquet(release / "ticker_cik.parquet")  # fmt: skip
+    out = stock_facts.quarters(tmp_path, A)
+    assert out["filed_to"] == "2026-08-01"
+    assert [r["period_end"] for r in out["rows"]] == ["2026-06-30", "2026-03-31"]
+    assert (out["rows"][0]["eps_growth"], out["rows"][0]["sales_growth"]) == (50.0, 50.0)
+    assert out["rows"][1]["eps_growth"] is None  # a loss a year before: no percentage
+    assert out["rows"][1]["sales_growth"] == 25.0
+    assert stock_facts.quarters(tmp_path, B)["rows"] == []

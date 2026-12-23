@@ -105,7 +105,7 @@ test("Today: F watches, T opens the Saxo values, W steps the bars", async ({ pag
 test("Chart: one Notes tab, a horizontal line at a price, and its saved lines", async ({ page, request }) => {
   await open(page, `chart?s=${T}&list=hits`);
   const panel = page.getByRole("region", { name: "Stock panel" });
-  await expect(panel.getByRole("tab")).toHaveText(["Plan", "Notes", "Position", "Lines"]);
+  await expect(panel.getByRole("tab")).toHaveText(["Stock", "Notes", "Position", "Lines"]);
   await panel.getByRole("tab", { name: "Notes", exact: true }).click();
   await expect(panel.getByRole("link", { name: "Open in Journal" })).toHaveAttribute("href", new RegExp(`#/journal/notes\\?p=stock%3A${T}`));
   await expect(panel.getByRole("table", { name: `Trades in ${T}` }).or(panel.getByText(`No trades in ${T} yet.`))).toBeVisible();

@@ -243,5 +243,79 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
   .ws-bar > .bar-meta { display: none; }
   .ws-bar > .company { flex: 0 1 160px; min-width: 0; }
   .ws-bar > .position { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .ws-bar > .stock-search { flex: 0 1 180px; min-width: 100px; }
+}
+
+/* The Chart as the start page (23 Dec 2026): list | tools | chart(s) | stock panel */
+.ws-main { grid-template-columns: 420px 40px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.ws-main.no-side { grid-template-columns: 40px minmax(0, 1fr); }
+.ws-main.wide { display: flex; }
+.ws-main.wide > .ws-side { flex: none; width: clamp(250px, 21vw, 400px); }
+.ws-main.wide > .ws-rail { flex: none; width: 40px; }
+.ws-main.wide > .ws-charts { flex: 1; min-width: 0; }
+.ws-main.wide > .ws-stock { flex: none; width: clamp(300px, 22vw, 380px); }
+.ws-side { border-left: 0; border-right: 1px solid var(--border); container-type: inline-size; }
+.ws-charts { display: flex; min-width: 0; min-height: 0; }
+.ws-charts > .ws-chart { flex: 1 1 0; }
+.ws-chart.second { border-left: 1px solid var(--border-2); }
+.second-frames { position: absolute; top: 8px; left: 8px; z-index: 3; }
+.ws-stock { display: flex; flex-direction: column; min-height: 0; background: var(--bg-1); border-left: 1px solid var(--border); }
+.ws-stock .ws-tabs { flex: none; }
+.ws-stock .ws-tab-body { flex: 1; height: auto; min-height: 0; }
+.ws-bar .icon-btn.on { background: var(--accent-tint); color: var(--accent-text); }
+/* A narrow list keeps the columns you compare on */
+@container (max-width: 360px) { .wl .col-spark, .wl .col-setup { display: none; } }
+@container (max-width: 285px) { .wl .col-rvol { display: none; } }
+
+/* A small laptop: the list beside the chart already says the name's place in it */
+@media (min-width: 641px) and (max-width: 1390px) {
+  .ws-bar > .company, .ws-bar > .position { display: none; }
+  .ws-bar .bar-controls { gap: 4px; margin-left: 0; }
+  .ws-bar .bar-controls > .popover-wrap > button { padding: 0 8px; }
+  .ws-bar .chip-toggle { padding: 0 7px; }
+}
+
+/* Facts on the stock */
+.stock-tab { display: grid; gap: var(--s2); }
+.facts-groups { display: grid; gap: var(--s2); align-items: start; }
+.ws-bottom .facts-groups { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.facts-group h3 { margin: 0 0 4px; font-size: 13px; }
+.facts-group dl { margin: 0; }
+.facts-group dl > div { display: flex; justify-content: space-between; gap: var(--s1); padding: 4px 0; border-bottom: 1px solid var(--grid); font-size: 13px; }
+.facts-group dt { color: var(--text-2); }
+.facts-group dd { margin: 0; text-align: right; }
+.facts-group p { margin: 4px 0 0; }
+.quarters { width: 100%; font-size: 13px; }
+.quarters th, .quarters td { padding: 4px 0; border-bottom: 1px solid var(--grid); text-align: left; white-space: nowrap; }
+.quarters .r { text-align: right; }
+
+/* Under the price */
+.pane-name { position: absolute; left: 8px; z-index: 2; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); max-width: calc(100% - 80px); }
+.pane-name::before { content: ""; position: absolute; left: -8px; top: 0; width: 100vw; border-top: 1px solid var(--border-2); pointer-events: none; }
+.pane-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-name b { color: var(--text-1); }
+.pane-name button { width: 24px; min-height: 24px; }
+.pane-pick { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+
+.pane-axis { position: absolute; right: 0; bottom: 28px; z-index: 2; background: var(--bg-1); pointer-events: none; }
+.ws-stock .plan-head { flex-wrap: wrap; }
+.ws-stock .plan-head b { white-space: nowrap; }
+
+/* Comments on the chart */
+.comment.small { padding: 0 4px; }
+.ws-chart { overflow: hidden; }
+.comments { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 3; }
+.comment { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: auto; min-height: 22px; padding: 0 6px; gap: 4px; max-width: 170px; font-size: 12px; font-weight: 400; justify-content: flex-start; background: var(--raised); border: 1px solid var(--accent-line); color: var(--text-1); border-radius: 6px 6px 6px 0; }
+.comment.flip { border-radius: 6px 6px 0 6px; }
+.comment svg { flex: none; color: var(--accent-text); }
+.comment span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comment-box { position: absolute; left: 0; top: 0; width: 280px; max-width: calc(100% - 16px); pointer-events: auto; z-index: 4; padding: var(--s1); background: var(--raised); border: 1px solid var(--line-2); border-radius: var(--r); box-shadow: var(--shadow); }
+.comment-head { display: flex; align-items: center; gap: var(--s1); font-size: 12px; }
+.comment-head .grow { flex: 1; }
+.comment-box textarea { width: 100%; box-sizing: border-box; resize: vertical; margin-top: 4px; }
+.comment-box p { margin: 4px 0 0; font-size: 12px; }
+@media (max-width: 900px) and (min-width: 641px) { .ws-main { grid-template-columns: 300px 40px minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  .comment { min-height: 32px; min-width: 32px; justify-content: center; }
+  .comment-box textarea { font-size: 16px; }
+  .comment-box .icon-btn, .pane-name button { width: 44px; min-height: 44px; }
 }

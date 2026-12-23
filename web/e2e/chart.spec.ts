@@ -75,7 +75,7 @@ test("daily, weekly and monthly bars", async ({ page }) => {
   expect(counts.Monthly).toBeGreaterThanOrEqual(24);
   expect(counts.Monthly).toBeLessThanOrEqual(26);
   // The drawing tools are for the daily bars only
-  await expect(page.getByRole("group", { name: "Tools" }).getByRole("button")).toHaveCount(4);
+  await expect(page.getByRole("group", { name: "Tools" }).getByRole("button")).toHaveCount(5);
   await bars.getByRole("button", { name: "W", exact: true }).click();
   await expect(page.getByRole("group", { name: "Tools" })).toHaveCount(0);
 });
@@ -121,16 +121,23 @@ test("the list panel: the picker, sorting, and Up / Down / J / K step through it
 test("the stock panel's tabs and collapsing the panels", async ({ page }) => {
   await open(page, `chart?s=${T}&list=hits`);
   const panel = page.getByRole("region", { name: "Stock panel" });
-  await expect(panel.getByRole("tab")).toHaveText(["Plan", "Notes", "Position", "Lines"]); // one Notes tab
-  for (const tab of ["Plan", "Notes", "Position", "Lines"]) {
+  await expect(panel.getByRole("tab")).toHaveText(["Stock", "Notes", "Position", "Lines"]); // one Notes tab
+  for (const tab of ["Stock", "Notes", "Position", "Lines"]) {
     await panel.getByRole("tab", { name: tab, exact: true }).click();
     await expect(panel.getByRole("tabpanel")).toBeVisible();
     await page.waitForLoadState("networkidle");
   }
-  await panel.getByRole("button", { name: "Hide the stock panel" }).click();
-  await expect(panel.getByRole("tabpanel")).toHaveCount(0);
+  await page.getByRole("button", { name: "Hide the stock panel" }).click();
+  await expect(panel).toHaveCount(0);
   await page.getByRole("button", { name: "Hide the list" }).click();
   await expect(page.getByRole("complementary", { name: "List panel" })).toHaveCount(0);
+  // "." brings both back, and hides both for a full-width chart
+  await page.keyboard.press(".");
+  await expect(panel).toBeVisible();
+  const narrow = (await chartBox(page)).width;
+  await page.keyboard.press(".");
+  await expect(panel).toHaveCount(0);
+  expect((await chartBox(page)).width).toBeGreaterThan(narrow + 400);
 });
 
 test("an anchored VWAP, a stock note, and search on / and on typed letters", async ({ page, request }) => {
@@ -210,7 +217,7 @@ test.describe("on a phone", () => {
     await open(page, "chart?list=hits");
     await expect(symbol(page)).toHaveText(rows[0].ticker);
     const tabs = page.getByRole("navigation", { name: "Places (phone)" });
-    await expect(tabs.getByRole("link")).toHaveText(["Today", "Chart", "Lists", "Screener"]);
+    await expect(tabs.getByRole("link")).toHaveText(["Chart", "Today", "Lists", "Screener"]);
     await expect(tabs.getByRole("button", { name: "More" })).toBeVisible();
     const chart = await chartBox(page);
     expect(chart.width).toBeGreaterThanOrEqual(388);

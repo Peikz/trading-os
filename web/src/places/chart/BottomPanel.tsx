@@ -1,5 +1,5 @@
-// The Chart's bottom panel: what the API already knows about the active stock. Plan (the newest
-// scan hit's decision and numbers), Notes (the stock's notebook page: its notes, its trades and the
+// The Chart's stock panel, to the right of the chart on a wide window and under it elsewhere: what the API already knows about the active stock. Stock (the newest
+// scan hit's decision and numbers, then facts on any stock), Notes (the stock's notebook page: its notes, its trades and the
 // grading form of a scan hit), Position (an open position's card) and Lines (a horizontal line at a
 // price, the saved lines with remove, typed-in trend lines, anchored VWAPs, minute bars). It
 // collapses to its tab strip.
@@ -11,9 +11,10 @@ import { IntradaySection, TypeIn } from "../../pages/Chart";
 import { Icon } from "../../ui/Icon";
 import { Numbers } from "../today/PlanCard";
 import { NotesTab } from "./NotesTab";
+import { StockFacts } from "./StockFacts";
 
 const TABS = [
-  ["plan", "Plan"],
+  ["stock", "Stock"],
   ["notes", "Notes"],
   ["position", "Position"],
   ["lines", "Lines"],
@@ -24,6 +25,8 @@ export function BottomPanel({
   symbol,
   data,
   row,
+  side = false,
+  notesVersion = 0,
   open,
   onToggle,
   onMessage,
@@ -32,14 +35,18 @@ export function BottomPanel({
   symbol: string;
   data: ChartData | null;
   row: ChartListRow | undefined;
+  /** Beside the chart: opened and closed from the bar above it. */
+  side?: boolean;
+  /** Goes up when a comment was written on the chart: the Notes tab reads again. */
+  notesVersion?: number;
   open: boolean;
   onToggle: () => void;
   onMessage: (t: string) => void;
   onSaved: () => void;
 }) {
-  const [tab, setTab] = useState<Tab>("plan");
+  const [tab, setTab] = useState<Tab>("stock");
   return (
-    <section className={`ws-bottom${open ? "" : " shut"}`} aria-label="Stock panel">
+    <section className={`${side ? "ws-stock" : "ws-bottom"}${open ? "" : " shut"}`} aria-label="Stock panel">
       <div className="ws-tabs" role="tablist" aria-label="Stock panel tabs">
         {TABS.map(([id, text]) => (
           <button
@@ -56,15 +63,24 @@ export function BottomPanel({
           </button>
         ))}
         <span className="grow" />
-        <button className="ghost icon-btn" aria-label={open ? "Hide the stock panel" : "Show the stock panel"} aria-expanded={open} onClick={onToggle}>
-          <Icon name={open ? "down" : "up"} size={16} />
-        </button>
+        {!side && (
+          <button className="ghost icon-btn" aria-label={open ? "Hide the stock panel" : "Show the stock panel"} aria-expanded={open} onClick={onToggle}>
+            <Icon name={open ? "down" : "up"} size={16} />
+          </button>
+        )}
       </div>
       {open && (
         <div className="ws-tab-body" role="tabpanel">
-          {!symbol && <p className="muted">Pick a stock to see its plan, notes and position.</p>}
-          {symbol && tab === "plan" && <PlanTab symbol={symbol} />}
-          {symbol && tab === "notes" && <NotesTab symbol={symbol} row={row} />}
+          {!symbol && <p className="muted">Pick a stock to see its facts, notes and position.</p>}
+          {symbol && tab === "stock" && (
+            <div className="stock-tab">
+              <PlanTab symbol={symbol} />
+              <div className="facts-groups">
+                <StockFacts symbol={symbol} />
+              </div>
+            </div>
+          )}
+          {symbol && tab === "notes" && <NotesTab key={notesVersion} symbol={symbol} row={row} />}
           {symbol && tab === "position" && <PositionTab symbol={symbol} />}
           {symbol && tab === "lines" && data && data.ticker === symbol && (
             <>

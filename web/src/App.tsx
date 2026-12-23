@@ -109,7 +109,7 @@ export function App() {
     };
   }, []);
   useEffect(() => {
-    const label = PLACES.find((p) => p.id === route.place)?.label ?? "Today";
+    const label = PLACES.find((p) => p.id === route.place)?.label ?? "Chart";
     document.title = `${label} · Trading OS`;
   }, [route.place]);
 

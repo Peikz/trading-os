@@ -12,14 +12,25 @@ import {
   type SeriesMarker,
   type Time,
 } from "lightweight-charts";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { ChartData, TrendLine } from "../api";
+import { Icon } from "../ui/Icon";
 import { LAYOUT, lineLook, T } from "./chartTheme";
 
-export type Tool = "none" | "draw" | "move" | "erase";
+const NONE: never[] = [];
+
+export type Tool = "none" | "draw" | "move" | "erase" | "comment";
 export interface Point {
   time: string;
   price: number;
+}
+
+/** A comment on the chart: at its price, or (a note written elsewhere) an icon above its bar. */
+export interface ChartComment {
+  id: string;
+  time: string;
+  price: number | null;
+  text: string;
 }
 
 interface Props {
@@ -29,10 +40,28 @@ interface Props {
   onDraw?: (a: Point, b: Point, extend: boolean) => void;
   onMove?: (line: TrendLine, a: Point, b: Point) => void;
   onErase?: (line: TrendLine) => void;
+  label?: string; // the chart's name for a screen reader ("Chart")
+  comments?: ChartComment[];
+  onComment?: (at: Point) => void; // the comment tool: a click on the chart
+  onOpenComment?: (id: string) => void;
+  /** The box a comment is written in, kept beside its place on the chart. */
+  box?: { at: Point; body: ReactNode } | null;
+  onRemovePane?: (id: string) => void;
   markerText?: boolean; // false: the scan-hit and trade markers as arrows only (a busy chart)
 }
 
 const NEAR_PX = 9;
+const PANE = 0.17; // a pane's share of the chart's height
+const VOLUME = 0.15;
+const PANE_COLOUR = "#7aa2f7";
+const BOX_W = 280;
+const BOX_H = 190;
+
+/** The top of pane `i` of `n`, as a share of the chart's height. */
+const paneTop = (i: number, n: number) => 1 - (n - i) * PANE;
+
+const paneValue = (v: number | null | undefined) =>
+  v === null || v === undefined ? "–" : Math.abs(v) >= 1000 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(3);
 
 /** A Time from the chart as YYYY-MM-DD (strings come back as BusinessDay objects). */
 export function dayOf(t: Time | undefined): string | null {
@@ -55,7 +84,10 @@ export function toSegment(p: [number, number], a: [number, number], b: [number, 
   return Math.hypot(px - (ax + k * dx), py - (ay + k * dy));
 }
 
-export function DrawChart({ data, height = 560, tool, onDraw, onMove, onErase, markerText = true }: Props) {
+export function DrawChart({
+  data, height = 560, tool, onDraw, onMove, onErase, markerText = true, label = "Chart",
+  comments = NONE, onComment, onOpenComment, box: open = null, onRemovePane,
+}: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -63,8 +95,51 @@ export function DrawChart({ data, height = 560, tool, onDraw, onMove, onErase, m
   const first = useRef<Point | null>(null);
   const drag = useRef<{ line: TrendLine; end: 0 | 1; a: Point; b: Point } | null>(null);
   const [hint, setHint] = useState<string | null>(null);
-  const props = useRef({ data, tool, onDraw, onMove, onErase });
-  props.current = { data, tool, onDraw, onMove, onErase };
+  const props = useRef({ data, tool, onDraw, onMove, onErase, onComment });
+  props.current = { data, tool, onDraw, onMove, onErase, onComment };
+  const layer = useRef<HTMLDivElement>(null);
+  const axis = useRef<HTMLDivElement>(null);
+  const panes = data.panes ?? [];
+  const [under, setUnder] = useState<number | null>(null); // the bar under the crosshair
+
+  /** Put the comments and the open box where their bar and price are now. */
+  const place = useRef(() => {});
+  place.current = () => {
+    const c = chart.current;
+    const series = candles.current;
+    if (!c || !series) return;
+    if (axis.current) axis.current.style.width = `${c.priceScale("right").width()}px`;
+    if (!layer.current) return;
+    const { width, height: tall } = c.paneSize();
+    const taken: { x: number; w: number; y: number }[] = [];
+    for (const el of layer.current.querySelectorAll<HTMLElement>("[data-time]")) {
+      const { time = "", price } = el.dataset;
+      const x = c.timeScale().timeToCoordinate(time as Time);
+      const y = series.priceToCoordinate(Number(price));
+      const isBox = el.classList.contains("comment-box");
+      if (x === null || y === null || (!isBox && (x < 0 || x > width || y < 0 || y > tall))) {
+        if (!isBox) el.style.visibility = "hidden";
+        continue;
+      }
+      el.style.visibility = "visible";
+      if (isBox) {
+        const left = Math.max(8, Math.min(width - BOX_W - 8, x + 12));
+        const top = Math.max(8, Math.min(tall - BOX_H - 8, y + 12));
+        el.style.transform = `translate(${left}px, ${top}px)`;
+        continue;
+      }
+      const w = el.offsetWidth;
+      const right = x + w > width; // near the right edge the text goes to the left
+      const left = right ? x - w : x;
+      const step = el.offsetHeight + 2;
+      let bottom: number = y;
+      // Never on top of another comment: above it
+      while (taken.some((o) => left < o.x + o.w && o.x < left + w && Math.abs(o.y - bottom) < step)) bottom -= step;
+      taken.push({ x: left, w, y: bottom });
+      el.classList.toggle("flip", right);
+      el.style.transform = `translate(${left}px, ${bottom}px) translateY(-100%)`;
+    }
+  };
 
   // Build the chart once per data set
   useEffect(() => {
@@ -95,7 +170,30 @@ export function DrawChart({ data, height = 560, tool, onDraw, onMove, onErase, m
       data.candles.map((k) => ({ time: k.time as Time, open: k.open, high: k.high, low: k.low, close: k.close })),
     );
     const vol = c.addHistogramSeries({ priceScaleId: "vol", priceFormat: { type: "volume" } });
-    c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    const drawnPanes = data.panes ?? [];
+    const n = drawnPanes.length;
+    if (n) {
+      const foot = n * PANE;
+      c.priceScale("right").applyOptions({ scaleMargins: { top: 0.06, bottom: foot + VOLUME + 0.02 } });
+      c.priceScale("vol").applyOptions({ scaleMargins: { top: 1 - foot - VOLUME, bottom: foot + 0.01 } });
+    } else c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    drawnPanes.forEach((p, i) => {
+      const s = c.addLineSeries({
+        color: PANE_COLOUR, lineWidth: 1, priceScaleId: `pane${i}`, priceLineVisible: false, lastValueVisible: false,
+      });
+      const top = paneTop(i, n);
+      c.priceScale(`pane${i}`).applyOptions({ scaleMargins: { top: top + 0.045, bottom: 1 - top - PANE + 0.01 } });
+      s.setData(
+        data.candles.map((k, j) => {
+          const v = p.values[j];
+          return v === null || v === undefined ? { time: k.time as Time } : { time: k.time as Time, value: v };
+        }),
+      );
+      for (const g of p.guides) {
+        s.createPriceLine({ price: g, color: T.neutral, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: "" });
+      }
+    });
+    if (n) c.subscribeCrosshairMove((e) => setUnder(e.logical === undefined ? null : Math.round(e.logical)));
     vol.setData(
       data.candles.map((k) => ({
         time: k.time as Time,
@@ -146,11 +244,22 @@ export function DrawChart({ data, height = 560, tool, onDraw, onMove, onErase, m
     );
     if (data.visible) c.timeScale().setVisibleRange({ from: data.visible.from as Time, to: data.visible.to as Time });
     else c.timeScale().fitContent();
+    // Told at every redraw (a scroll, a zoom, a new size), so the comments follow the bars
+    let frame = 0;
+    price.attachPrimitive({
+      updateAllViews: () => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => place.current());
+      },
+    });
     return () => {
+      cancelAnimationFrame(frame);
       c.remove();
       chart.current = null;
     };
   }, [data, height, markerText]);
+
+  useEffect(() => place.current(), [comments, open, data]);
 
   // The tools
   useEffect(() => {
@@ -159,7 +268,7 @@ export function DrawChart({ data, height = 560, tool, onDraw, onMove, onErase, m
     if (!c || !el) return;
     first.current = null;
     setHint(
-      tool === "draw" ? "Click the line's first point." : tool === "move" ? "Drag a line's end." : tool === "erase" ? "Click the line to delete." : null,
+      tool === "draw" ? "Click the line's first point." : tool === "move" ? "Drag a line's end." : tool === "erase" ? "Click the line to delete." : tool === "comment" ? "Click where the comment goes." : null,
     );
     const locked = tool === "move";
     c.applyOptions({ handleScroll: !locked, handleScale: !locked });
@@ -198,6 +307,9 @@ export function DrawChart({ data, height = 560, tool, onDraw, onMove, onErase, m
           setHint("Click the line's first point.");
           if (a.time !== hit.point.time) draw?.(a, hit.point, hit.past);
         }
+      } else if (now === "comment") {
+        const hit = at(x, y);
+        if (hit) props.current.onComment?.(hit.point);
       } else if (now === "erase") {
         const p: [number, number] = [x, y];
         let best: { line: TrendLine; dist: number } | null = null;
@@ -305,8 +417,54 @@ export function DrawChart({ data, height = 560, tool, onDraw, onMove, onErase, m
         ref={box}
         className={`chart tool-${tool}`}
         style={{ height: height === "fill" ? "100%" : height }}
-        aria-label="Chart"
+        aria-label={label}
       />
+      {panes.length > 0 && (
+        // The price scale runs on beside the panes, where its numbers mean nothing: covered
+        <div ref={axis} className="pane-axis" aria-hidden="true" style={{ height: `calc((100% - 28px) * ${panes.length * PANE})` }} />
+      )}
+      {panes.map((p, i) => {
+        const known = p.values.filter((v) => v !== null);
+        const v = under !== null && under >= 0 && under < p.values.length ? p.values[under] : known[known.length - 1];
+        return (
+          <div key={p.id} className="pane-name" style={{ top: `calc((100% - 28px) * ${paneTop(i, panes.length)})` }}>
+            <span>{p.name}</span>
+            {p.error ? <span className="error">{p.error}</span> : <b className="num">{paneValue(v)}</b>}
+            {onRemovePane && (
+              <button type="button" className="ghost icon-btn" aria-label={`Remove ${p.name}`} onClick={() => onRemovePane(p.id)}>
+                <Icon name="x" size={12} />
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {(comments.length > 0 || open) && (
+        <div className="comments" ref={layer}>
+          {comments.map((m) => {
+            const bar = m.price === null ? data.candles.find((k) => k.time === m.time) : null;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                className={`comment${m.price === null ? " small" : ""}`}
+                data-time={m.time}
+                data-price={m.price ?? bar?.high ?? 0}
+                title={m.text}
+                aria-label={`Comment ${m.time}: ${m.text}`}
+                onClick={() => onOpenComment?.(m.id)}
+              >
+                <Icon name="comment" size={13} />
+                {m.price !== null && <span>{m.text.split("\n")[0]}</span>}
+              </button>
+            );
+          })}
+          {open && (
+            <div className="comment-box" data-time={open.at.time} data-price={open.at.price}>
+              {open.body}
+            </div>
+          )}
+        </div>
+      )}
       {hint && <p className={`muted hint${height === "fill" ? " chart-hint" : ""}`}>{hint}</p>}
     </div>
   );
