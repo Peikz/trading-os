@@ -45,6 +45,7 @@ from trading_os.keyed_bars import (
 from trading_os.logsafe import status
 
 PREFIX = "delisted_"
+NAME = "Delisted minutes"  # begins every line of the log
 DONE = "delisted_done.parquet"
 RELEASE = "intraday-minutes-delisted"
 PAUSE_FROM, PAUSE_UNTIL = dt.time(15, 25), dt.time(22)  # Danish time, every day
@@ -136,29 +137,30 @@ def windows_of(ask: pd.DataFrame, cfg) -> pd.DataFrame:
     return study.fetch_windows(ask, study.calendar_sessions(cfg, days.min().year, days.max()))
 
 
-def count(plan: list[tuple]) -> dict:
+def count(plan: list[tuple], name: str = NAME) -> dict:
     """What is left to fetch: stock-days, requests, and the most pages they can take (every page
-    is a request; thinly traded names need fewer)."""
+    is a request; thinly traded names need fewer). A request with `symbols` asks for several."""
     days = sum(len(done) for _, _, done in plan)
     asks = [r for _, requests_, _ in plan for r in requests_]
     pages = sum(
-        max(1, math.ceil(most_bars(r["start"], r["end"], STEP[r["timeframe"]]) / PAGE))
+        max(1, math.ceil(len(r.get("symbols", "1")) * most / PAGE))
         for r in asks
+        for most in [most_bars(r["start"], r["end"], STEP[r["timeframe"]])]
     )
     hours = [n / PER_MINUTE / 60 for n in (len(asks), pages)]
     status(
-        f"Delisted minutes: left to fetch {days} stock-days in {len(plan)} months: "
+        f"{name}: left to fetch {days} stock-days in {len(plan)} months: "
         f"{len(asks)} requests, at most {pages} with all pages; "
         f"{hours[0]:.1f} to {hours[1]:.1f} hours at {PER_MINUTE} a minute"
     )
     return {"stock_days": days, "requests": len(asks), "pages": pages}
 
 
-def _month(keyed: KeyedClient, requests_: list[dict]) -> list[tuple]:
+def _month(keyed: KeyedClient, requests_: list[dict], ask=ask_one) -> list[tuple]:
     """All answers of a month. The first error drops the requests still waiting."""
     pool = ThreadPoolExecutor(study.WORKERS)
     try:
-        return list(pool.map(partial(ask_one, keyed), requests_))
+        return list(pool.map(partial(ask, keyed), requests_))
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
 
@@ -169,35 +171,39 @@ def fetch(
     keys: dict[str, dt.date],
     out: Path,
     upload: Callable[[Path], None],
+    prefix: str = PREFIX,
+    ask: Callable[[KeyedClient, dict], tuple] = ask_one,
+    name: str = NAME,
 ) -> int:
-    """Fetch and upload month after month. 0 = done or a planned stop, 1 = an error."""
+    """Fetch and upload month after month. 0 = done or a planned stop, 1 = an error. The second
+    fetch (`second_minutes`) uses it too, with its own file names and way to ask."""
     keyed, run = KeyedClient(client, keys), time.strftime("%Y%m%d%H%M%S", time.gmtime())
     left = sum(len(done) for _, _, done in plan)
     for k, (month, requests_, done) in enumerate(plan, 1):
         try:
-            answers = _month(keyed, requests_)
+            answers = _month(keyed, requests_, ask)
             frames = [f for f, _ in answers if f is not None]
             if not frames and len(requests_) >= SILENT:
                 raise ValueError("no bars for a whole month")
-            bars = study.write_month(out, f"{PREFIX}{month}", run, frames, done)
-            stem = f"{PREFIX}{month}_{run}"
+            bars = study.write_month(out, f"{prefix}{month}", run, frames, done)
+            stem = f"{prefix}{month}_{run}"
             upload(out / f"{stem}.parquet")  # the bars first: "asked" says that they are there
             upload(out / f"{stem}{study.ASKED}")
             (out / f"{stem}.parquet").unlink()
         except Stop as exc:
             # "::warning::" puts the line on the run's page: a green run may still be unfinished.
-            status(f"::warning::Delisted minutes: {left} stock-days left: {exc}")
+            status(f"::warning::{name}: {left} stock-days left: {exc}")
             return 0
         except (requests.RequestException, ValueError, RuntimeError) as exc:
             # Type and HTTP code only: the message could hold a URL.
             answer = getattr(exc, "response", None)
             code = f", HTTP {answer.status_code}" if answer is not None else ""
-            status(f"Delisted minutes: stopped at {k} of {len(plan)} ({type(exc).__name__}{code})")
-            status(f"Delisted minutes: {left} stock-days left")
+            status(f"{name}: stopped at {k} of {len(plan)} ({type(exc).__name__}{code})")
+            status(f"{name}: {left} stock-days left")
             return 1
         left -= len(done)
         status(
-            f"Delisted minutes: {k} of {len(plan)}: {len(done)} stock-days, {len(requests_)} "
+            f"{name}: {k} of {len(plan)}: {len(done)} stock-days, {len(requests_)} "
             f"requests ({sum(n for _, n in answers)} pages, {len(answers) - len(frames)} without "
             f"bars), {bars} bars"
         )

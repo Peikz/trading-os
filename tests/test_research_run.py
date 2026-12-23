@@ -197,6 +197,25 @@ def test_half_a_fetch_is_refused(repo, tmp_path, releases):
 
 
 @needs_bash
+def test_the_second_fetch_comes_with_its_years(repo, tmp_path, releases):
+    packs = ["delisted", "second", "minutes-2016"]
+    done = inputs_step(repo, tmp_path, packs)
+    assert done.returncode == 1 and "second minute bars are not fetched to the end" in done.stdout
+    more = {"second_2016-03_3.parquet": b"more", "second_2017-01_3.parquet": b"z"}
+    make_releases(tmp_path, {"intraday-minutes-second": more | {"second_done.parquet": b"d"}})
+    done = inputs_step(repo, tmp_path, packs)
+    assert done.returncode == 0, done.stderr
+    names = {p.name for p in (tmp_path / "runner" / "inputs" / "minutes").iterdir()}
+    assert names == {
+        "2016-03_1.parquet",
+        "2016-03_1.asked.parquet",
+        "2016-03_delisted_2.parquet",
+        "2016-03_second_3.parquet",
+    }
+    assert "second minute bars checked 1" in done.stdout
+
+
+@needs_bash
 def test_a_damaged_file_is_refused(repo, tmp_path, releases):
     (releases / "damaged").write_text("delisted_2016-03_2.parquet")
     done = inputs_step(repo, tmp_path, ["delisted", "minutes-2016"])

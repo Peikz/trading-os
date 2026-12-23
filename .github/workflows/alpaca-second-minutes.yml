@@ -1,0 +1,84 @@
+# The second, smaller fetch of minute bars for the research rebuild: the stock-days on the list
+# second_fetch.parquet in the private release research-inputs, held and delisted stocks. "count"
+# logs how much is left and asks Alpaca for nothing. "fetch" adds second_* files to a release of
+# their own in the private data repo; it refuses to start before the fetch of the delisted stocks
+# is finished to the end. It stops by itself between 15:25 and 22:00 Danish time and after the time
+# limit; start it again and it goes on where it stopped (trading_os/second_minutes.py).
+# Manual runs only. This repo is public: counts only.
+
+name: Alpaca second minutes
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "count = how much is left (no Alpaca request); fetch = the minute bars into the private release"
+        type: choice
+        options: [count, fetch]
+        default: count
+      minutes:
+        description: "fetch: stop after N minutes, at most 300 (the next run goes on)"
+        default: "120"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alpaca-raw   # shared with the headlines, raw-bars and delisted jobs: one heavy job on the key at a time
+  cancel-in-progress: false
+
+jobs:
+  minutes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      REPO: ${{ github.repository_owner }}/trading-os-data
+      RELEASE: intraday-minutes-second
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+
+      - name: Stock-days wanted and already fetched
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          if [ "$(gh repo view "$REPO" --json isPrivate -q .isPrivate)" != "true" ]; then
+            echo "the data repo is not private: nothing is fetched"; exit 1
+          fi
+          mkdir -p ask minutes mark
+          gh release download research-inputs -R "$REPO" -D ask -p second_fetch.parquet 2>/dev/null \
+            || { echo "no list of stock-days in the inputs release"; exit 1; }
+          gh release download bars-alpaca-delisted -R "$REPO" -D ask -p names.parquet
+          if [ "$MODE" = "fetch" ]; then
+            gh release download intraday-minutes-delisted -R "$REPO" -D mark -p delisted_done.parquet 2>/dev/null \
+              || { echo "the fetch of the delisted stocks is not finished: nothing is fetched"; exit 1; }
+          fi
+          if ! gh release view "$RELEASE" -R "$REPO" >/dev/null 2>&1; then
+            if [ "$MODE" = "fetch" ]; then
+              gh release create "$RELEASE" -R "$REPO" --latest=false --title "Minute bars, second fetch (Alpaca)" --notes "Per month and run: bars plus the stock-days asked for (trading_os/second_minutes.py). second_done.parquet: nothing was left to fetch." >/dev/null
+            fi
+          else
+            there=$(gh release view "$RELEASE" -R "$REPO" --json assets -q '.assets[] | select(.state == "uploaded") | .name' | grep -c '\.asked\.parquet$' || true)
+            if [ "$there" -gt 0 ]; then
+              gh release download "$RELEASE" -R "$REPO" -D minutes -p 'second_*.asked.parquet'
+            fi
+            # Fewer files than the release holds would fetch the same stock-days twice.
+            [ "$(ls minutes | wc -l)" -eq "$there" ] || { echo "the finished months did not all arrive"; exit 1; }
+          fi
+          echo "month files already there: $(ls minutes | wc -l)"
+        shell: bash
+
+      - name: Count or fetch
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          MINUTES: ${{ inputs.minutes }}
+        run: >
+          uv run --frozen --no-dev python -m trading_os.second_minutes "$MODE"
+          --ask ask/second_fetch.parquet --names ask/names.parquet
+          --out minutes --repo "$REPO" --minutes "$MINUTES"
