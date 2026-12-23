@@ -43,6 +43,7 @@ PAGE = 50  # the most items Alpaca returns per call
 SAMPLE_STEP = 257  # days between sample days; 257 = 5 mod 7, so all weekdays take turns
 CHECK_DAYS = ("2018-01-10", "2020-11-03", "2023-08-28", "2025-10-07")  # ordinary weekdays
 GROUP = 100  # tickers per request in `check`
+PROBE = ("AAPL", "2020-10-31", "2020-11-03")  # a company that is in the news every day
 TRIES = 4  # per page, for server and connection errors (the client itself waits out a 429)
 
 
@@ -90,7 +91,7 @@ def window(
     Raises when a page is missing, so a short window is never returned."""
     params = {
         "start": f"{first}T00:00:00Z",
-        "end": f"{last}T23:59:59.999999Z",  # Alpaca's end is inclusive
+        "end": f"{last}T23:59:59Z",  # inclusive; item times are whole seconds
         "limit": PAGE,
         "sort": "asc",
         "include_content": "false",
@@ -168,6 +169,33 @@ def count(
     return {"items": total, "calls": calls, "estimate": estimate, "minutes": minutes}
 
 
+def probe(client: AlpacaClient, sleep: Callable[[float], None] = time.sleep) -> dict[str, int]:
+    """Items on the first page of one request in the form that worked in October 2026 (one ticker,
+    four days, whole seconds, newest first), and with one thing changed at a time."""
+    ticker, first, last = PROBE
+    october = {
+        "symbols": ticker,
+        "start": f"{first}T00:00:00Z",
+        "end": f"{last}T23:59:59Z",
+        "limit": PAGE,
+        "sort": "desc",
+        "include_content": "false",
+    }
+    changes = {
+        "October form": {},
+        "end with fractions": {"end": f"{last}T23:59:59.999999Z"},
+        "oldest first": {"sort": "asc"},
+        "one day": {"start": f"{last}T00:00:00Z"},
+        "whole market": {"symbols": None},
+    }
+    found = {}
+    for name, change in changes.items():
+        params = {k: v for k, v in (october | change).items() if v is not None}
+        found[name] = len(_page(client, params, sleep)["news"])
+    status(f"Headlines check: first page, at most {PAGE} items: {found}")
+    return found
+
+
 def check(
     client: AlpacaClient,
     symbols: list[str],
@@ -176,6 +204,9 @@ def check(
 ) -> int:
     """The same days asked for in several ways. 0 = the plain request misses nothing, 1 = it does.
     Logs counts only and saves nothing."""
+    if not probe(client, sleep)["October form"]:
+        status("Headlines check: the request of October finds nothing now: stopped")
+        return 1
     groups = [",".join(symbols[k : k + GROUP]) for k in range(0, len(symbols), GROUP)]
     missed = 0
     for k, text in enumerate(days, 1):

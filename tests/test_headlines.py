@@ -217,7 +217,18 @@ def test_count_logs_totals_only_and_estimates_the_fetch(capsys):
     assert not any(word in log for word in (*SECRETS, "2015-", "2016-"))
 
 
-def test_check_finds_items_the_plain_request_leaves_out(capsys):
+def test_probe_changes_one_thing_at_a_time_and_an_empty_one_stops_the_check(capsys):
+    service = Service()
+    assert hl.check(client_of(service), ["QZTST"], ("2024-01-10",)) == 1
+    first, *others = service.calls
+    assert len(others) == 4  # no day was asked for after the empty probe
+    for call in others:
+        assert sum(first.get(k) != call.get(k) for k in first) == 1
+    log = capsys.readouterr().out
+    assert "stopped" in log and hl.PROBE[0] not in log
+
+
+def test_check_finds_items_the_plain_request_leaves_out(capsys, monkeypatch):
     class Partial(Service):
         """Leaves item 2 out unless it is asked for by ticker."""
 
@@ -236,6 +247,7 @@ def test_check_finds_items_the_plain_request_leaves_out(capsys):
 
     items = [item(1, "2024-01-10T14:00:00Z"), item(2, "2024-01-10T15:00:00Z")]
     day = ("2024-01-10",)
+    monkeypatch.setattr(hl, "PROBE", ("QZTST", "2024-01-07", "2024-01-10"))
     assert hl.check(client_of(Partial(items)), ["OTHER", "QZTST"], day) == 1
     log = capsys.readouterr().out
     assert "plain 1 (1 pages, 0 without a ticker), newest first 1, by ticker 2" in log
