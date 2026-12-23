@@ -2,7 +2,7 @@
 # stock-days that the research plan "rebuild-daily" asks for. "count" logs how much is left and
 # asks Alpaca for nothing. "fetch" adds delisted_* files to a release of their own in the private
 # data repo (GitHub allows 1,000 files a release, and the held stocks' files stay untouched).
-# It stops by itself between 13:00 and 22:00 Danish time and after the time limit; start it again
+# It stops by itself between 15:25 and 22:00 Danish time and after the time limit; start it again
 # and it goes on where it stopped (trading_os/delisted_minutes.py).
 # Manual runs only. This repo is public: counts only.
 

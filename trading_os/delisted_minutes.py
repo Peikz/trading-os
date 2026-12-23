@@ -7,7 +7,7 @@ hands each finished month to `upload`: `delisted_YYYY-MM_<run>.parquet` (the bar
 `delisted_YYYY-MM_<run>.asked.parquet` (the stock-days asked for). They go to a release of their
 own, so no file of the held stocks can be touched, and one release holds at most 1,000 files.
 
-The run stops by itself between 13:00 and 22:00 Danish time (the live price alerts use the same
+The run stops by itself between 15:25 and 22:00 Danish time (the live price alerts use the same
 key) and at its time limit. Both are checked before every single request; the month in progress
 is dropped and the next run starts there. When nothing is left, DONE is uploaded: the research
 runner needs it, so a rebuild never runs on half a fetch.
@@ -47,7 +47,7 @@ from trading_os.logsafe import status
 PREFIX = "delisted_"
 DONE = "delisted_done.parquet"
 RELEASE = "intraday-minutes-delisted"
-PAUSE_FROM, PAUSE_UNTIL = dt.time(13), dt.time(22)  # Danish time, every day
+PAUSE_FROM, PAUSE_UNTIL = dt.time(15, 25), dt.time(22)  # Danish time, every day
 TRIES = 4  # per page, for server and connection errors (the client itself waits out a 429)
 SILENT = 20  # a month of this many requests without one bar is a fault, not thin trading
 GROUPS = ("gap", "next_day", *study.SAME_DAY)
@@ -71,7 +71,7 @@ def stopper(
 
     def check() -> None:
         if PAUSE_FROM <= now().astimezone(COPENHAGEN).time() < PAUSE_UNTIL:
-            raise Stop("paused from 13:00 to 22:00 Danish time, start the job again after 22:00")
+            raise Stop("paused from 15:25 to 22:00 Danish time, start the job again after 22:00")
         if clock() - started >= minutes * 60:
             raise Stop("the time limit is reached, start the job again")
 

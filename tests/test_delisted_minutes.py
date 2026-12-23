@@ -94,18 +94,18 @@ def at(text):
 @pytest.mark.parametrize(
     ("moment", "paused"),
     [
-        ("2026-12-28 12:59:59", False),
-        ("2026-12-28 13:00", True),
+        ("2026-12-28 15:24:59", False),
+        ("2026-12-28 15:25", True),
         ("2026-12-28 21:59:59", True),
         ("2026-12-28 22:00", False),
-        ("2026-07-06 13:00", True),  # summer time: 11:00 UTC
-        ("2026-07-06 12:59", False),
+        ("2026-07-06 15:25", True),  # summer time: 13:25 UTC
+        ("2026-07-06 15:24", False),
     ],
 )
 def test_the_daily_pause_is_danish_time(moment, paused):
     check = dm.stopper(300, at(moment))
     if paused:
-        with pytest.raises(dm.Stop, match="13:00 to 22:00"):
+        with pytest.raises(dm.Stop, match="15:25 to 22:00"):
             check()
     else:
         check()
@@ -156,14 +156,14 @@ def test_a_stop_drops_the_month_in_progress_and_the_next_run_goes_on(tmp_path, c
     def check():
         calls.append(1)
         if len(calls) > 2:
-            raise dm.Stop("paused from 13:00 to 22:00 Danish time, start the job again after 22:00")
+            raise dm.Stop("paused from 15:25 to 22:00 Danish time, start the job again after 22:00")
 
     http, release = Http(), Release()
     assert dm.fetch(client(http, check), plan(tmp_path), KEYS, tmp_path, release) == 0
     assert len(http.calls) == 2  # April is one request; March stopped after its first
     assert [n[9:16] for n in release.names] == ["2020-04"] * 2
     log = capsys.readouterr().out
-    assert "::warning::Delisted minutes: 7 stock-days left: paused from 13:00" in log
+    assert "::warning::Delisted minutes: 7 stock-days left: paused from 15:25" in log
     assert [month for month, _, _ in plan(tmp_path)] == ["2020-03", "2020-02"]
 
 
