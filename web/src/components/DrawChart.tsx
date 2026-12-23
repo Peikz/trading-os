@@ -12,7 +12,7 @@ import {
   type SeriesMarker,
   type Time,
 } from "lightweight-charts";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ChartData, TrendLine } from "../api";
 import { Icon } from "../ui/Icon";
 import { LAYOUT, lineLook, T } from "./chartTheme";
@@ -62,6 +62,33 @@ const paneTop = (i: number, n: number) => 1 - (n - i) * PANE;
 
 const paneValue = (v: number | null | undefined) =>
   v === null || v === undefined ? "–" : Math.abs(v) >= 1000 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(3);
+
+type Named = Pick<ChartData, "candles" | "lines" | "avwaps">;
+
+/** The lines drawn on the price, in their colours, with a lookup of each one's value by day. */
+const namedLines = (d: Named) =>
+  [...d.lines.map((l) => ({ ...l, colour: lineLook(l.name, l.colour).color })), ...d.avwaps].map((l) => ({
+    name: l.name,
+    colour: l.colour,
+    at: new Map(l.pts.map((p) => [p.time, p.value])),
+  }));
+
+/** Which lines are on the chart, small in its corner: each one's value on bar `i` (the last bar
+ * without one). */
+export function LineNames({ data, bar }: { data: Named; bar: number | null }) {
+  const lines = useMemo(() => namedLines(data), [data]);
+  if (!lines.length) return null;
+  const time = (data.candles[bar ?? -1] ?? data.candles[data.candles.length - 1])?.time;
+  return (
+    <ul className="line-names" aria-label="Lines on the chart">
+      {lines.map((l) => (
+        <li key={l.name} style={{ color: l.colour }}>
+          {l.name} <span className="num">{l.at.get(time ?? "")?.toFixed(2) ?? "–"}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** A Time from the chart as YYYY-MM-DD (strings come back as BusinessDay objects). */
 export function dayOf(t: Time | undefined): string | null {
@@ -193,7 +220,7 @@ export function DrawChart({
         s.createPriceLine({ price: g, color: T.neutral, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: "" });
       }
     });
-    if (n) c.subscribeCrosshairMove((e) => setUnder(e.logical === undefined ? null : Math.round(e.logical)));
+    c.subscribeCrosshairMove((e) => setUnder(e.logical === undefined ? null : Math.round(e.logical)));
     vol.setData(
       data.candles.map((k) => ({
         time: k.time as Time,
@@ -419,6 +446,7 @@ export function DrawChart({
         style={{ height: height === "fill" ? "100%" : height }}
         aria-label={label}
       />
+      <LineNames data={data} bar={under} />
       {panes.length > 0 && (
         // The price scale runs on beside the panes, where its numbers mean nothing: covered
         <div ref={axis} className="pane-axis" aria-hidden="true" style={{ height: `calc((100% - 28px) * ${panes.length * PANE})` }} />

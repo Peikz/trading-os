@@ -49,6 +49,7 @@ test("Screener: a formula filters, a formula is a sortable column, and both are 
   await page.getByLabel("Screen name").fill("e2e formula");
   const menu = page.getByRole("listbox", { name: "Screen" });
   await menu.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(menu).toHaveCount(0); // saving closes it
   await page.getByRole("button", { name: /^Screen/ }).click();
   await menu.getByRole("option", { name: "All stocks" }).click();
   await expect(rows).toHaveCount(TICKERS.length);

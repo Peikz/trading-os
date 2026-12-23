@@ -81,6 +81,16 @@ test("facts and quarters on the stock, panes under the price and a second chart"
   await page.waitForLoadState("networkidle");
   await page.screenshot({ path: "test-results/chart-panes.png" });
 
+  // The corner names the lines on the chart, and follows the ones you pick
+  const lines = page.getByRole("list", { name: "Lines on the chart" });
+  const count = await lines.first().getByRole("listitem").count();
+  expect(count).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Indicators" }).click();
+  await menu.getByLabel("MA200").check();
+  await page.keyboard.press("Escape");
+  await expect(lines.first().getByRole("listitem")).toHaveCount(count + 1);
+  await expect(lines.first()).toContainText("200");
+
   await page.getByRole("button", { name: "Second chart" }).click();
   await expect(page.getByLabel("Second chart", { exact: true }).locator("canvas").first()).toBeVisible();
   await expect(page.getByRole("group", { name: "Second chart bars" }).getByRole("button", { name: "W", exact: true })).toHaveAttribute("aria-pressed", "true");

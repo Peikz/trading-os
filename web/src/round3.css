@@ -296,6 +296,11 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
 .pane-name button { width: 24px; min-height: 24px; }
 .pane-pick { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
 
+/* Which lines are on the chart: small, in their own colours, and never in the way of a click */
+.line-names { position: absolute; top: 6px; left: 8px; right: 80px; z-index: 2; display: flex; flex-wrap: wrap; gap: 0 12px; margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.4; pointer-events: none; }
+.line-names li { white-space: nowrap; }
+.second .line-names { top: 50px; }
+
 .pane-axis { position: absolute; right: 0; bottom: 28px; z-index: 2; background: var(--bg-1); pointer-events: none; }
 .ws-stock .plan-head { flex-wrap: wrap; }
 .ws-stock .plan-head b { white-space: nowrap; }
