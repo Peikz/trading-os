@@ -100,6 +100,7 @@ jobs:
           packs=$(python3 scripts/research_run.py packs --plan "$PLAN" --data-dir data-repo --shard "$SHARD") \
             || { echo "the packs of this machine could not be read"; exit 1; }
           case " $packs " in *" delisted "*) delisted=yes ;; *) delisted=no ;; esac
+          case " $packs " in *" second "*) second=yes ;; *) second=no ;; esac
           # Every file of a folder against GitHub's own hash. $1 folder, $2 release, $3 what
           check() {
             gh release view "$2" -R "$DATA_REPO" --json assets \
@@ -113,6 +114,10 @@ jobs:
             gh release download intraday-minutes-delisted -R "$DATA_REPO" -p delisted_done.parquet -D "$RUNNER_TEMP/mark" 2>/dev/null \
               || { echo "the delisted minute bars are not fetched to the end"; exit 1; }
           fi
+          if [ "$second" = yes ]; then   # the same for the second fetch (trading_os/second_minutes.py)
+            gh release download intraday-minutes-second -R "$DATA_REPO" -p second_done.parquet -D "$RUNNER_TEMP/mark" 2>/dev/null \
+              || { echo "the second minute bars are not fetched to the end"; exit 1; }
+          fi
           for pack in $packs; do
             case "$pack" in
               bars30-*)   # one year of 30-minute bars, the monthly files as they are
@@ -121,7 +126,11 @@ jobs:
                 gh release download intraday-minutes -R "$DATA_REPO" -p "${pack#minutes-}-*.parquet" -D "$RUNNER_TEMP/inputs/minutes"
                 if [ "$delisted" = yes ]; then
                   gh release download intraday-minutes-delisted -R "$DATA_REPO" -p "delisted_${pack#minutes-}-*.parquet" -D "$RUNNER_TEMP/gone"
+                fi
+                if [ "$second" = yes ]; then
+                  gh release download intraday-minutes-second -R "$DATA_REPO" -p "second_${pack#minutes-}-*.parquet" -D "$RUNNER_TEMP/more"
                 fi ;;
+              second) ;;   # comes with the years above
               delisted)   # the daily bars of the delisted stocks, the files as they are
                 gh release download bars-alpaca-delisted -R "$DATA_REPO" -p "*.parquet" -D "$RUNNER_TEMP/inputs/delisted"
                 check "$RUNNER_TEMP/inputs/delisted" bars-alpaca-delisted "delisted daily bars" ;;
@@ -150,15 +159,18 @@ jobs:
               || { echo "minute bars: hash check failed"; exit 1; }
             echo "minute bars checked $(ls | wc -l)"
           fi
-          if [ -d "$RUNNER_TEMP/gone" ]; then   # next to the held files: 2016-03_delisted_<run>.parquet
-            check "$RUNNER_TEMP/gone" intraday-minutes-delisted "delisted minute bars"
-            cd "$RUNNER_TEMP/gone"
-            for file in delisted_*.parquet; do
-              name="${file#delisted_}"
-              mv -n "$file" "$RUNNER_TEMP/inputs/minutes/${name%%_*}_delisted_${name#*_}"
+          # Next to the held files: 2016-03_delisted_<run>.parquet. $1 folder, $2 release, $3 prefix
+          beside() {
+            check "$1" "$2" "$3 minute bars"
+            cd "$1"
+            for file in "$3"_*.parquet; do
+              name="${file#"$3"_}"
+              mv -n "$file" "$RUNNER_TEMP/inputs/minutes/${name%%_*}_$3_${name#*_}"
             done
-            [ -z "$(ls)" ] || { echo "a delisted minute file has a name that exists"; exit 1; }
-          fi
+            [ -z "$(ls)" ] || { echo "a $3 minute file has a name that exists"; exit 1; }
+          }
+          if [ -d "$RUNNER_TEMP/gone" ]; then beside "$RUNNER_TEMP/gone" intraday-minutes-delisted delisted; fi
+          if [ -d "$RUNNER_TEMP/more" ]; then beside "$RUNNER_TEMP/more" intraday-minutes-second second; fi
           df -BG --output=avail "$RUNNER_TEMP" | tail -1 | sed 's/^ */free disk after the inputs: /'
         shell: bash
 

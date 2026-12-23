@@ -9,6 +9,7 @@ A plan is `research-lib/plans/<name>.json` in trading-os-data:
   `minutes-2016` ... : one year of the intraday study's minute bars, straight from the private
   `intraday-minutes` release (0.3 to 1.2 GB a year), into minutes/, and with the pack `delisted`
   also that year's delisted stocks, which must have been fetched to the end;
+  `second`: with a `minutes-` pack also that year of the second fetch (second_minutes.py);
   `run-<plan>-<run number>`: the results of an earlier run, into runs/<plan>/; and
   `bars30-2016` ... `bars30-2099`: one year of 30-minute bars, straight from the monthly files of
   the private `open-minutes` release (about 235 MB a year), into bars30/
@@ -37,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_SHARDS = 15
-PACKS = ("core", "grid", "ext", "rebuild", "delisted")
+PACKS = ("core", "grid", "ext", "rebuild", "delisted", "second")
 _YEAR_PACK = re.compile(r"(bars30|minutes)-20[0-9]{2}")
 _RUN_PACK = re.compile(r"run-[a-z0-9][a-z0-9-]{0,60}-[0-9]{6,20}")
 _PLAN = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
