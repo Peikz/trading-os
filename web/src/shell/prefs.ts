@@ -50,9 +50,16 @@ export function usePref<T>(key: string, fallback: T): [T, (v: T) => void] {
   return [value, set];
 }
 
-/** The Chart's arrows and lines, one tap each (the Chart's symbol bar and the phone tools row). */
-export const CHART_SHOW = { hits: true, fills: true, levels: true, comments: true };
+/** The Chart's arrows and lines, one tap each (the Chart's symbol bar and the phone tools row).
+ * The arrows (scan hits, buys and sells) are off unless switched on (Emil, 23 Dec 2026). */
+export const CHART_SHOW = { hits: false, fills: false, levels: true, comments: true };
 export type ChartShow = typeof CHART_SHOW;
+export const CHART_SHOW_KEY = "chart-show-2";
+/** The saved switches. A choice saved while the arrows were on by default keeps only its lines. */
+export function readChartShow(): ChartShow {
+  const { levels, comments } = { ...CHART_SHOW, ...readPref<Partial<ChartShow>>("chart-show", {}) };
+  return { ...CHART_SHOW, levels, comments, ...readPref<Partial<ChartShow>>(CHART_SHOW_KEY, {}) };
+}
 
 /** The arrow keys, J and K step through the list (Settings). On unless switched off. */
 export const useArrowKeys = () => usePref<boolean>("arrow-keys", true);

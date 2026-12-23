@@ -225,18 +225,30 @@ describe("ChartWorkspace, round 3", () => {
     await screen.findByTestId("chart");
     const group = screen.getByRole("group", { name: "On the chart" });
     const hits = within(group).getByRole("button", { name: "Scan hits" });
-    expect(hits).toHaveAttribute("aria-pressed", "true");
+    // No arrows until they are asked for
+    expect(hits).toHaveAttribute("aria-pressed", "false");
+    expect(within(group).getByRole("button", { name: "My trades" })).toHaveAttribute("aria-pressed", "false");
+    expect(urls(calls).some((u) => u.includes("hits=false") && u.includes("fills=false"))).toBe(true);
     fireEvent.click(hits);
-    fireEvent.click(within(group).getByRole("button", { name: "My trades" }));
-    await waitFor(() => expect(urls(calls).some((u) => u.includes("hits=false") && u.includes("fills=false"))).toBe(true));
+    await waitFor(() => expect(urls(calls).some((u) => u.includes("hits=true") && u.includes("fills=false"))).toBe(true));
     expect(within(group).getByRole("button", { name: "Pivot and stops" })).toHaveAttribute("aria-pressed", "true");
     unmount();
     // a new visit starts with the same choice
     render(<ChartWorkspace params={new URLSearchParams({ s: B, list: "hits" })} />);
     await screen.findByTestId("chart");
     const again = screen.getByRole("group", { name: "On the chart" });
-    expect(within(again).getByRole("button", { name: "Scan hits" })).toHaveAttribute("aria-pressed", "false");
+    expect(within(again).getByRole("button", { name: "Scan hits" })).toHaveAttribute("aria-pressed", "true");
     expect(within(again).getByRole("button", { name: "My trades" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("takes the arrows off a chart saved while they were on by default, and keeps its lines", async () => {
+    routes();
+    window.localStorage.setItem("trading-os.chart-show", JSON.stringify({ hits: true, fills: true, levels: false, comments: true }));
+    render(<ChartWorkspace params={new URLSearchParams({ s: A, list: "hits" })} />);
+    await screen.findByTestId("chart");
+    const group = within(screen.getByRole("group", { name: "On the chart" }));
+    const on = (name: string) => group.getByRole("button", { name }).getAttribute("aria-pressed");
+    expect(["Scan hits", "My trades", "Pivot and stops", "Comments"].map(on)).toEqual(["false", "false", "false", "true"]);
   });
 
   it("leaves the arrow keys alone when the setting is off", async () => {

@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type ChartData, type ChartQuery, type TrendLine } from "../api";
 import { DrawChart, type Point, type Tool } from "../components/DrawChart";
 import { setActive, syncFromRoute, useActive } from "../shell/active";
-import { CHART_FORMULA_KEY, CHART_PANES_KEY, CHART_SECOND_KEY, CHART_SHOW, CHART_SIDES_KEY, readPref, useArrowKeys, usePref, writePref } from "../shell/prefs";
+import { CHART_FORMULA_KEY, CHART_PANES_KEY, CHART_SECOND_KEY, CHART_SHOW_KEY, CHART_SIDES_KEY, readChartShow, readPref, useArrowKeys, usePref, writePref } from "../shell/prefs";
 import { nameOf, useNames } from "../shell/symbols";
 import { ALL, chartListOf, useRunPick, useTodayRuns } from "../shell/todayRun";
 import { PHONE, typing, useMedia } from "../ui/kit";
@@ -27,13 +27,12 @@ const FIRST_QUERY: ChartQuery = {
   timeframe: "Daily",
   span: "1Y",
   lines: ["MA10", "MA20", "MA50"],
-  hits: true,
-  fills: true,
+  hits: false,
+  fills: false,
   levels: true,
   anchors: [],
 };
 
-const CHART_SHOW_KEY = "chart-show";
 /** Wide enough for the list, the chart and the stock panel side by side. */
 const WIDE = "(min-width: 1200px)";
 
@@ -151,7 +150,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   );
 
   // The chart
-  const [q, setQ] = useState<ChartQuery>(() => ({ ...FIRST_QUERY, ...readPref(CHART_SHOW_KEY, CHART_SHOW), formula: readPref(CHART_FORMULA_KEY, ""), panes: readPref<string[]>(CHART_PANES_KEY, []) }));
+  const [q, setQ] = useState<ChartQuery>(() => ({ ...FIRST_QUERY, ...readChartShow(), formula: readPref(CHART_FORMULA_KEY, ""), panes: readPref<string[]>(CHART_PANES_KEY, []) }));
   useEffect(() => writePref(CHART_PANES_KEY, q.panes ?? []), [q.panes]);
   useEffect(() => writePref(CHART_FORMULA_KEY, q.formula ?? ""), [q.formula]);
   useEffect(() => writePref(CHART_SHOW_KEY, { hits: q.hits, fills: q.fills, levels: q.levels, comments: q.comments !== false }), [q.hits, q.fills, q.levels, q.comments]);
