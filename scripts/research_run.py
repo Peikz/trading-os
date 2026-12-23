@@ -4,7 +4,9 @@ A plan is `research-lib/plans/<name>.json` in trading-os-data:
 
     {"packs": ["core"], "workers": 4, "commands": [["cloud_check.py", "2016-21", "0", "25"], ...]}
 
-- packs: input archives on the private `research-inputs` release (core, grid, ext), and
+- packs: input archives on the private `research-inputs` release (core, grid, ext, rebuild,
+  delisted); `minutes-2016` ... : one year of the intraday study's minute bars, straight from the
+  private `intraday-minutes` release (0.3 to 1.2 GB a year), into minutes/; and
   `bars30-2016` ... `bars30-2099`: one year of 30-minute bars, straight from the monthly files of
   the private `open-minutes` release (about 235 MB a year), into bars30/
 - workers: commands run at the same time on one machine (default 4, use fewer for big memory)
@@ -29,14 +31,14 @@ from pathlib import Path
 from typing import Any
 
 MAX_SHARDS = 15
-PACKS = ("core", "grid", "ext")
-_BARS30 = re.compile(r"bars30-20[0-9]{2}")
+PACKS = ("core", "grid", "ext", "rebuild", "delisted")
+_YEAR_PACK = re.compile(r"(bars30|minutes)-20[0-9]{2}")
 _PLAN = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
 _SCRIPT = re.compile(r"[A-Za-z0-9_]+\.py")
 
 
 def known_pack(pack: Any) -> bool:
-    return isinstance(pack, str) and (pack in PACKS or _BARS30.fullmatch(pack) is not None)
+    return isinstance(pack, str) and (pack in PACKS or _YEAR_PACK.fullmatch(pack) is not None)
 
 
 def load_plan(data_repo: Path, name: str) -> dict[str, Any]:

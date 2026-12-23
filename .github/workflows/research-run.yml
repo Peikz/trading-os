@@ -102,6 +102,8 @@ jobs:
             case "$pack" in
               bars30-*)   # one year of 30-minute bars, the monthly files as they are
                 gh release download open-minutes -R "$DATA_REPO" -p "bars30_${pack#bars30-}-*.parquet" -D "$RUNNER_TEMP/inputs/bars30" ;;
+              minutes-*)   # one year of the intraday study's minute bars, the files as they are
+                gh release download intraday-minutes -R "$DATA_REPO" -p "${pack#minutes-}-*.parquet" -D "$RUNNER_TEMP/inputs/minutes" ;;
               *)
                 gh release download research-inputs -R "$DATA_REPO" -p "$pack.tar" -O - | tar -x -C "$RUNNER_TEMP/inputs" ;;
             esac
@@ -114,6 +116,14 @@ jobs:
             sha256sum --check --strict --quiet --ignore-missing ../bars30.sha256 >/dev/null 2>&1 \
               || { echo "30-minute bars: hash check failed"; exit 1; }
             echo "30-minute bars checked $(ls | wc -l)"
+          fi
+          if [ -d "$RUNNER_TEMP/inputs/minutes" ]; then
+            cd "$RUNNER_TEMP/inputs/minutes"
+            gh release view intraday-minutes -R "$DATA_REPO" --json assets \
+              -q '.assets[] | select(.name | startswith("20")) | (.digest | ltrimstr("sha256:")) + "  " + .name' > ../minutes.sha256
+            sha256sum --check --strict --quiet --ignore-missing ../minutes.sha256 >/dev/null 2>&1 \
+              || { echo "minute bars: hash check failed"; exit 1; }
+            echo "minute bars checked $(ls | wc -l)"
           fi
         shell: bash
 
