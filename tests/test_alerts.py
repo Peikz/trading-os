@@ -181,3 +181,38 @@ def test_the_add_alert_waits_for_1545_and_fires_once_per_position(tmp_path):
     assert sent[0][0] == f"➕ {A} is 2R up (11.00)"
     assert "entry 10.00" in sent[0][1] and "day 2/10" in sent[0][1]
     assert "not confirmed on 2010-15" in sent[0][1]
+
+
+def test_the_add_alert_is_switched_off_and_the_stop_alert_stays(tmp_path, monkeypatch):
+    module = watcher()
+    cfg = load_config()
+    positions = pd.DataFrame(
+        {
+            "ticker": [A, B],
+            "setup": ["ep9m", "ep_am"],
+            "direction": ["long", "long"],
+            "entry_avg": [10.0, 20.0],
+            "order_stop": [9.5, 20.0],  # B was added to: two fills, its stop at the entry
+            "entry_date": [dt.date(2026, 10, 20)] * 2,
+            "fills": [1, 2],
+        }
+    )
+    monkeypatch.setattr(module.dashboard, "latest_positions", lambda d: positions)
+    late = dt.datetime(2026, 10, 22, 19, 50, tzinfo=dt.UTC)  # 15:50 New York
+    sent = []
+
+    class Prices:
+        def latest_prices(self, symbols):
+            return {A: 11.2, B: 19.9}  # A is over +2R, B under its stop
+
+    assert alerts.ADD_ALERT is False
+    items = module.watch_list(tmp_path, cfg, DAY)
+    assert items["kind"].tolist() == ["stop", "stop"]
+    push = lambda title, body: sent.append(title)  # noqa: E731
+    assert module.check(tmp_path, cfg, Prices(), DAY, items, push, now=late) == 1
+    assert sent == [f"🛑 {B} at your stop 20.00"]
+
+    monkeypatch.setattr(alerts, "ADD_ALERT", True)  # the switch brings it back, for A only
+    items = module.watch_list(tmp_path, cfg, DAY)
+    assert items["kind"].tolist() == ["stop", "stop", "add"]
+    assert items.iloc[-1]["ticker"] == A and items.iloc[-1]["level"] == 11.0

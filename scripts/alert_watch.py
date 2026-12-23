@@ -1,8 +1,8 @@
 """Price-alert watcher (Emil, 22 Oct 2026): every minute of the regular session, live prices for
-last close's BO-Watch and MA-surf pivots, your open positions' stops, your own dashboard
-alerts and the +2R add on open EP/EP9M/Luk positions (from 15:45); one push per event, to ntfy
-and Telegram (`trading_os/alerts.py`). Runs on the PC for now, later on the server:
-`scripts\\start_alerts.ps1`. Facts only; nothing places orders.
+last close's BO-Watch and MA-surf pivots, your open positions' stops and your own dashboard
+alerts; one push per event, to ntfy and Telegram (`trading_os/alerts.py`). The +2R add on open
+EP/EP9M/Luk positions is switched off (`alerts.ADD_ALERT`). Runs on the PC for now, later on the
+server: `scripts\\start_alerts.ps1`. Facts only; nothing places orders.
 
 uv run python scripts/alert_watch.py --data-dir ../trading-os-data          # runs until stopped
 uv run python scripts/alert_watch.py --data-dir ../trading-os-data --once   # one check now
@@ -44,15 +44,15 @@ def last_close_candidates(data_dir: Path, cfg, session: dt.date) -> pd.DataFrame
 
 def watch_list(data_dir: Path, cfg, session: dt.date) -> pd.DataFrame:
     positions = dashboard.latest_positions(data_dir)
-    return pd.concat(
-        [
-            alerts.pivot_items(last_close_candidates(data_dir, cfg, session), session),
-            alerts.stop_items(positions, session),
-            alerts.own_items(alerts.current(data_dir)),
-            alerts.add_items(positions, session, clock.sessions_back(cfg.schedule, session, 15)),
-        ],
-        ignore_index=True,
-    )
+    items = [
+        alerts.pivot_items(last_close_candidates(data_dir, cfg, session), session),
+        alerts.stop_items(positions, session),
+        alerts.own_items(alerts.current(data_dir)),
+    ]
+    if alerts.ADD_ALERT:
+        sessions = clock.sessions_back(cfg.schedule, session, 15)
+        items.append(alerts.add_items(positions, session, sessions))
+    return pd.concat(items, ignore_index=True)
 
 
 def check(

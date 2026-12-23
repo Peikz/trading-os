@@ -8,10 +8,11 @@ a short list and pushes one ntfy message per event, once:
 - stop: an open position from the journal trading at or through its stop;
 - yours: alerts added on the dashboard (ticker, price, above or below, note), kept as
   append-only events in the data repo under `data/my_alerts/`. They fire once and then end;
-- add: an open hold-plan long (EP, EP9M, Luk flush ...) 2R up in sessions 1-10 after the entry,
-  from 15:45 New York: the add rule from the 10 Nov 2026 study (trading-os-data
-  docs/research/2026-11-10-exits-adds-reentries.md): buy the same shares at the close, move the
-  stop of all shares to the entry, sell all with the first shares. Once per position.
+- add (switched off, Emil 23 Dec 2026: `ADD_ALERT`): an open hold-plan long (EP, EP9M, Luk
+  flush ...) 2R up in sessions 1-10 after the entry, from 15:45 New York: the add rule from the
+  10 Nov 2026 study (trading-os-data docs/research/2026-11-10-exits-adds-reentries.md): buy the
+  same shares at the close, move the stop of all shares to the entry, sell all with the first
+  shares. Once per position.
 
 Prices: Alpaca's free real-time IEX feed (the latest trade), one request per 100 symbols.
 IEX volume is a small slice of the market, so alerts are on price only.
@@ -33,6 +34,7 @@ COLUMNS = ["alert_id", "ticker", "level", "direction", "note", "action", "saved_
 DIRECTIONS = ("above", "below")
 PIVOT_SCANS = {"breakout_watch": "BO-Watch", "ma_surf": "MA-surf"}
 ITEM_COLUMNS = ["key", "kind", "ticker", "level", "direction", "note", "plan_stop"]
+ADD_ALERT = False  # off since 23 Dec 2026 (Emil); True brings the +2R add push back
 ADD_R = 2.0  # the add trigger, in R over the entry (Emil OK 10 Nov 2026)
 ADD_SESSIONS = 10  # sessions 1-10 after the entry session
 ADD_FROM = dt.time(15, 45)  # New York: the study adds at the close
