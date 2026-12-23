@@ -1,0 +1,88 @@
+# Minute bars for the delisted stocks of release bars-alpaca-delisted (Dec 2026), only for the
+# stock-days that the research plan "rebuild-daily" asks for. "count" logs how much is left and
+# asks Alpaca for nothing. "fetch" adds delisted_* files to a release of their own in the private
+# data repo (GitHub allows 1,000 files a release, and the held stocks' files stay untouched).
+# It stops by itself between 15:25 and 22:00 Danish time and after the time limit; start it again
+# and it goes on where it stopped (trading_os/delisted_minutes.py).
+# Manual runs only. This repo is public: counts only.
+
+name: Alpaca delisted minutes
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "count = how much is left (no Alpaca request); fetch = the minute bars into the private release"
+        type: choice
+        options: [count, fetch]
+        default: count
+      ask_run:
+        description: "Run of the rebuild-daily plan to use (the long number in its address); empty = the newest"
+        default: ""
+      minutes:
+        description: "fetch: stop after N minutes, at most 300 (the next run goes on)"
+        default: "300"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alpaca-raw   # shared with the headlines, raw-bars and delisted jobs: one heavy job on the key at a time
+  cancel-in-progress: false
+
+jobs:
+  minutes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      REPO: ${{ github.repository_owner }}/trading-os-data
+      RELEASE: intraday-minutes-delisted
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+
+      - name: Stock-days wanted and already fetched
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          ASK_RUN: ${{ inputs.ask_run }}
+        run: |
+          if [ "$(gh repo view "$REPO" --json isPrivate -q .isPrivate)" != "true" ]; then
+            echo "the data repo is not private: nothing is fetched"; exit 1
+          fi
+          mkdir -p ask minutes
+          name="rebuild-daily-$ASK_RUN.tar.gz"
+          if [ -z "$ASK_RUN" ]; then
+            name=$(gh release view research-runs -R "$REPO" --json assets -q '[.assets[] | select(.name | startswith("rebuild-daily-"))] | sort_by(.createdAt) | .[-1].name')
+          fi
+          gh release download research-runs -R "$REPO" -p "$name" -O - 2>/dev/null | tar -xz -C ask ./ask-new/ask_minutes.parquet 2>/dev/null \
+            || { echo "no list of stock-days: run the research plan rebuild-daily first"; exit 1; }
+          gh release download bars-alpaca-delisted -R "$REPO" -D ask -p names.parquet
+          if ! gh release view "$RELEASE" -R "$REPO" >/dev/null 2>&1; then
+            if [ "$MODE" = "fetch" ]; then
+              gh release create "$RELEASE" -R "$REPO" --latest=false --title "Minute bars, delisted stocks (Alpaca)" --notes "Per month and run: bars plus the stock-days asked for (trading_os/delisted_minutes.py). delisted_done.parquet: nothing was left to fetch." >/dev/null
+            fi
+          else
+            there=$(gh release view "$RELEASE" -R "$REPO" --json assets -q '.assets[] | select(.state == "uploaded") | .name' | grep -c '\.asked\.parquet$' || true)
+            if [ "$there" -gt 0 ]; then
+              gh release download "$RELEASE" -R "$REPO" -D minutes -p 'delisted_*.asked.parquet'
+            fi
+            # Fewer files than the release holds would fetch the same stock-days twice.
+            [ "$(ls minutes | wc -l)" -eq "$there" ] || { echo "the finished months did not all arrive"; exit 1; }
+          fi
+          echo "month files already there: $(ls minutes | wc -l)"
+        shell: bash
+
+      - name: Count or fetch
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          MINUTES: ${{ inputs.minutes }}
+        run: >
+          uv run --frozen --no-dev python -m trading_os.delisted_minutes "$MODE"
+          --ask ask/ask-new/ask_minutes.parquet --names ask/names.parquet
+          --out minutes --repo "$REPO" --minutes "$MINUTES"

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from scripts import research_run as rr
+from tests.workflow_steps import make_releases, needs_bash, run_step, tar_gz
 
 
 @pytest.fixture
@@ -60,7 +61,14 @@ def test_plan_name_is_checked(repo, name):
         {"commands": [["good.py"]], "packs": ["minutes-20161"]},
         {"commands": [["good.py"]], "packs": ["rebuild-2016"]},
         {"commands": [["good.py"]], "packs": [["core"]]},
+        {"commands": [["good.py"]], "packs": ["run-demo"]},
+        {"commands": [["good.py"]], "packs": ["run-../x-123456789"]},
         {"commands": [["good.py"]], "workers": 0},
+        {"commands": [["good.py"]], "workers": 1, "command_packs": ["minutes-2016"]},
+        {"commands": [["good.py"]], "workers": 1, "command_packs": [["other"]]},
+        {"commands": [["good.py"]] * 2, "workers": 1, "command_packs": [["core"]]},
+        {"commands": [["good.py"]], "workers": 2, "command_packs": [["core"]]},
+        {"commands": [["good.py"]] * 16, "workers": 1, "command_packs": [["core"]] * 16},
     ],
 )
 def test_bad_plans_are_refused(repo, plan):
@@ -72,7 +80,7 @@ def test_bad_plans_are_refused(repo, plan):
 def test_shards_output_has_no_plan_content(repo, capsys):
     write(repo, {"commands": [["good.py", "SECRET"]] * 9})
     assert rr.main(["shards", "--plan", "demo", "--data-dir", str(repo)]) == 0
-    assert capsys.readouterr().out == "shards=[0, 1, 2]\npacks=core\n"
+    assert capsys.readouterr().out == "shards=[0, 1, 2]\n"
 
 
 def test_run_writes_results_and_keeps_output_private(repo, tmp_path, capsys):
@@ -106,3 +114,90 @@ def test_every_year_pack_has_a_download_of_its_own_in_the_workflow():
     flow = (root / ".github" / "workflows" / "research-run.yml").read_text(encoding="utf-8")
     for kind, release in (("bars30", "open-minutes"), ("minutes", "intraday-minutes")):
         assert re.search(rf"{kind}-\*\).*\n\s+gh release download {release} ", flow)
+
+
+def test_each_machine_gets_its_own_year(repo, capsys):
+    years = [[f"minutes-{y}"] for y in range(2016, 2027)]
+    plan = {"packs": ["core", "delisted"], "workers": 1, "commands": [["good.py", "a"]] * 11}
+    write(repo, plan | {"command_packs": years})
+    args = ["--plan", "demo", "--data-dir", str(repo)]
+    assert rr.main(["shards", *args]) == 0
+    assert capsys.readouterr().out == f"shards={list(range(11))}\n"
+    for shard, (year,) in enumerate(years):
+        assert rr.main(["packs", *args, "--shard", str(shard)]) == 0
+        assert capsys.readouterr().out == f"core delisted {year}\n"
+    assert rr.main(["packs", *args, "--shard", "11"]) == 1
+
+
+def test_without_command_packs_every_machine_gets_all(repo, capsys):
+    write(repo, {"packs": ["core", "grid"], "commands": [["good.py", "a"]] * 9})
+    for shard in range(3):
+        rr.main(["packs", "--plan", "demo", "--data-dir", str(repo), "--shard", str(shard)])
+        assert capsys.readouterr().out == "core grid\n"
+
+
+# ------------------------------------------------ the workflow's own download step, on a fake gh
+
+
+def inputs_step(repo, tmp_path, packs):
+    write(repo, {"packs": packs, "commands": [["good.py", "a"]]})
+    env = {"PLAN": "demo", "SHARD": "0", "DATA_REPO": "owner/data"}
+    return run_step("research-run.yml", "Inputs", tmp_path, env, {"data-repo": repo})
+
+
+@pytest.fixture
+def releases(tmp_path):
+    held = {
+        "2016-03_1.parquet": b"held",
+        "2016-03_1.asked.parquet": b"a",
+        "2017-01_1.parquet": b"b",
+    }
+    gone = {"delisted_2016-03_2.parquet": b"gone", "delisted_2017-01_2.parquet": b"c"}
+    return make_releases(
+        tmp_path,
+        {
+            "intraday-minutes": held,
+            "intraday-minutes-delisted": gone | {"delisted_done.parquet": b"d"},
+            "bars-alpaca-delisted": {"names.parquet": b"n", "delisted_2016.parquet": b"x"},
+            "research-runs": {"demo-years-123456789.tar.gz": tar_gz({"./rows.parquet": b"rows"})},
+        },
+    )
+
+
+@needs_bash
+def test_a_year_of_minutes_with_the_delisted_stocks(repo, tmp_path, releases):
+    done = inputs_step(repo, tmp_path, ["delisted", "minutes-2016", "run-demo-years-123456789"])
+    assert done.returncode == 0, done.stderr
+    inputs = tmp_path / "runner" / "inputs"
+    got = {p.relative_to(inputs).as_posix(): p.read_bytes() for p in inputs.rglob("*.parquet")}
+    assert got == {
+        "minutes/2016-03_1.parquet": b"held",
+        "minutes/2016-03_1.asked.parquet": b"a",
+        "minutes/2016-03_delisted_2.parquet": b"gone",  # found by the month like the held ones
+        "delisted/names.parquet": b"n",
+        "delisted/delisted_2016.parquet": b"x",
+        "runs/demo-years/rows.parquet": b"rows",
+    }
+    assert "delisted minute bars checked 1" in done.stdout
+    assert re.search(r"free disk after the inputs: [0-9]+G", done.stdout)
+
+
+@needs_bash
+def test_the_held_minutes_alone_stay_alone(repo, tmp_path, releases):
+    assert inputs_step(repo, tmp_path, ["minutes-2016"]).returncode == 0
+    names = {p.name for p in (tmp_path / "runner" / "inputs" / "minutes").iterdir()}
+    assert names == {"2016-03_1.parquet", "2016-03_1.asked.parquet"}
+
+
+@needs_bash
+def test_half_a_fetch_is_refused(repo, tmp_path, releases):
+    (releases / "intraday-minutes-delisted" / "delisted_done.parquet").unlink()
+    done = inputs_step(repo, tmp_path, ["delisted", "minutes-2016"])
+    assert done.returncode == 1 and "not fetched to the end" in done.stdout
+
+
+@needs_bash
+def test_a_damaged_file_is_refused(repo, tmp_path, releases):
+    (releases / "damaged").write_text("delisted_2016-03_2.parquet")
+    done = inputs_step(repo, tmp_path, ["delisted", "minutes-2016"])
+    assert done.returncode == 1 and "delisted minute bars: hash check failed" in done.stdout

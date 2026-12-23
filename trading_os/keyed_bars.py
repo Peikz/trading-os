@@ -23,6 +23,7 @@ import datetime as dt
 import math
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import pandas as pd
@@ -184,6 +185,19 @@ def cut_days(bars: pd.DataFrame, days: list[tuple]) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True)
 
 
+def ask_one(keyed: KeyedClient, request: dict) -> tuple[pd.DataFrame | None, int]:
+    """One request of `month_requests`: (the asked stock-days' bars or None, pages used)."""
+    from trading_os.intraday_study import _compact
+
+    r = request
+    bars = keyed.bars([r["key"]], r["timeframe"], r["start"], r["end"])
+    if not len(bars):
+        return None, 1
+    days = cut_days(bars, r["days"])
+    marks = days[["session_date", "kind"]]
+    return _compact(days).assign(**marks), max(1, math.ceil(len(bars) / PAGE))
+
+
 def fetch_months(
     client, windows: pd.DataFrame, keys: dict[str, dt.date], out_dir, deadline: float | None = None
 ) -> dict[str, int]:
@@ -198,15 +212,6 @@ def fetch_months(
     keyed = KeyedClient(getattr(client, "_client", client), keys)
     written, asked, got = {}, 0, 0
 
-    def one(request):
-        r = request
-        bars = keyed.bars([r["key"]], r["timeframe"], r["start"], r["end"])
-        if not len(bars):
-            return None, 1
-        days = cut_days(bars, r["days"])
-        marks = days[["session_date", "kind"]]
-        return study._compact(days).assign(**marks), max(1, math.ceil(len(bars) / PAGE))
-
     if windows.empty:
         return written
     for month, requests_, done in plan_months(windows, keys, study.asked(out_dir)):
@@ -214,7 +219,7 @@ def fetch_months(
             status("Intraday minutes, delisted: stopped at the deadline, the next run resumes")
             break
         with ThreadPoolExecutor(study.WORKERS) as pool:
-            answers = list(pool.map(one, requests_))
+            answers = list(pool.map(partial(ask_one, keyed), requests_))
         study.write_month(out_dir, month, run, [f for f, _ in answers if f is not None], done)
         asked, got = asked + len(requests_), got + sum(n for _, n in answers)
         written[month] = len(done)
