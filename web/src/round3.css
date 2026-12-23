@@ -111,9 +111,9 @@ button.danger { background: #5a2020; border-color: #7a3030; color: #ffd6d6; }
 .filter-bar .fb-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .filter-bar .grow { flex: 1; }
 .fchip { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 4px 0 10px; border-radius: 999px; background: #17233a; color: #cfe0ff; }
-.fchip button { min-height: 24px; border: 0; background: none; color: #8fb4ff; padding: 0 4px; }
-.fchip button.edit { color: #cfe0ff; }
-.fchip button:hover:not(:disabled) { background: none; border: 0; color: #fff; }
+.fchip > button, .fchip > .popover-wrap > button { min-height: 24px; border: 0; background: none; color: #8fb4ff; padding: 0 4px; }
+.fchip > button.edit, .fchip > .popover-wrap > button.edit { color: #cfe0ff; }
+.fchip > button:hover:not(:disabled), .fchip > .popover-wrap > button:hover:not(:disabled) { background: none; border: 0; color: #fff; }
 .sc-body { flex: 1; min-height: 0; display: flex; }
 .sc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: auto; }
 .sc-pad { padding: var(--s2); }
@@ -213,3 +213,35 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
 .left-table th, .left-table td { text-align: left; }
 .left-table td { white-space: normal; max-width: 420px; }
 .menu > a.menu-head { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); margin-top: 6px; }
+
+/* Your own formulas (Dec 2026): the box, its examples and the chips in the filter bar */
+.formula-form { width: 460px; display: grid; gap: var(--s1); max-height: min(70vh, 620px); overflow-y: auto; }
+.formula-form label { font-size: 13px; color: var(--text-2); }
+.formula-form textarea, .formula-form input { width: 100%; box-sizing: border-box; }
+.formula-form textarea { resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 14px; }
+.formula-form p { margin: 0; font-size: 13px; }
+.formula-form .row { display: flex; gap: var(--s1); flex-wrap: wrap; align-items: center; }
+.formula-form code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
+.formula-form summary { cursor: pointer; font-size: 13px; color: var(--text-2); padding: 4px 0; }
+.formula-examples { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.formula-examples button { width: 100%; height: auto; min-height: 44px; display: grid; gap: 2px; text-align: left; justify-content: start; justify-items: start; background: none; border: 0; padding: 6px 8px; }
+.formula-examples button:hover:not(:disabled) { background: var(--surface); }
+.formula-examples code, .formula-words dd { color: var(--text-2); }
+.formula-words { margin: 0; display: grid; gap: 6px; }
+.formula-words dd { margin: 0; font-size: 12px; }
+.formula-now { border-top: 1px solid var(--line); padding-top: var(--s1); justify-content: space-between; }
+.fchip.own .edit { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) {
+  .popover.left.formula-form { width: auto; left: var(--s2); right: var(--s2); }
+  .formula-form button, .formula-form summary { min-height: 44px; }
+}
+
+/* The Chart bar on a laptop: the words give way before the buttons (the list button stays in view) */
+@media (min-width: 641px) and (max-width: 1600px) {
+  .ws-bar > * { flex: none; }
+  .ws-bar > .grow { flex: 1 1 0; }
+  .ws-bar > .bar-meta { display: none; }
+  .ws-bar > .company { flex: 0 1 160px; min-width: 0; }
+  .ws-bar > .position { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .ws-bar > .stock-search { flex: 0 1 180px; min-width: 100px; }
+}

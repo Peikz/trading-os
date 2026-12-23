@@ -76,6 +76,7 @@ def register(app: FastAPI, ctx: Context) -> None:
         fills: bool = True,
         levels: bool = True,
         anchors: str = "",
+        formula: str = "",
     ) -> dict:
         """One stock's chart (`chart_view.payload`), the anchors to choose from, the notes."""
         t = _ticker(ticker)
@@ -97,6 +98,7 @@ def register(app: FastAPI, ctx: Context) -> None:
             else None,
             anchors=picked | choices["saved"],
             marks=line_marks,
+            formula=formula,
         )
         eod = next((r for r in ctx.runs() if r.slot == "eod" and r.universe.exists()), None)
         exchange = ctx.exchanges(str(eod.universe)).get(t) if eod else None

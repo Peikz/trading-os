@@ -4,7 +4,9 @@
 // move to the tools row under the chart (ToolsRow).
 import type { ChartData, ChartListRow, ChartQuery } from "../../api";
 import { GradeBadge } from "../../components/Card";
+import { FormulaMenu } from "../../components/FormulaMenu";
 import { type Tool } from "../../components/DrawChart";
+import { LAST_FORMULA_KEY, readPref } from "../../shell/prefs";
 import { StockSearchBox } from "../../shell/stockSearch";
 import { nameOf, useNames } from "../../shell/symbols";
 import { Icon } from "../../ui/Icon";
@@ -114,6 +116,41 @@ function Lines({ data, q, setQ }: Pick<BarProps, "data" | "q" | "setQ">) {
   );
 }
 
+/** Dots over the bars where your own formula was true. */
+function Formula({ data, q, setQ }: Pick<BarProps, "data" | "q" | "setQ">) {
+  const last = readPref<string>(LAST_FORMULA_KEY, "");
+  const info = data?.formula;
+  return (
+    <FormulaMenu
+      button={
+        <>
+          Formula
+          {q.formula && info && !info.error && <span className="muted num"> · {info.true}</span>}
+          <Icon name="down" size={14} />
+        </>
+      }
+      className={q.formula ? "on" : ""}
+      title={q.formula ? `Dots where: ${q.formula}` : "Mark the bars where your own formula was true"}
+      dialog="Formula on the chart"
+      hint="TC2000 notation, worked out on the bars you see."
+      initial={q.formula ?? ""}
+      suggestions={last && last !== q.formula ? [{ name: "Your last Screener formula", text: last }] : []}
+      actions={[{ label: "Show on the chart", yesNo: true, run: (formula) => setQ((x) => ({ ...x, formula })) }]}
+    >
+      {q.formula && (
+        <div className="row formula-now">
+          <span className={info?.error ? "error" : "muted"}>
+            {info?.error ?? (info ? `True on ${info.true} of ${info.known} bars (blue dots).` : "")}
+          </span>
+          <button type="button" onClick={() => setQ((x) => ({ ...x, formula: "" }))}>
+            Remove the dots
+          </button>
+        </div>
+      )}
+    </FormulaMenu>
+  );
+}
+
 const SHOW: ["levels" | "hits" | "fills", string, string][] = [
   ["hits", "Scan hits", "The amber arrows where a scan found this stock"],
   ["fills", "My trades", "The green and red arrows for your buys and sells"],
@@ -201,6 +238,7 @@ export function SymbolBar(p: BarProps) {
         <Frames q={p.q} setQ={p.setQ} />
         <Indicators q={p.q} setQ={p.setQ} />
         <Lines data={p.data} q={p.q} setQ={p.setQ} />
+        <Formula data={p.data} q={p.q} setQ={p.setQ} />
         <ShowChips q={p.q} setQ={p.setQ} />
       </span>
       <span className="grow" />
@@ -268,6 +306,7 @@ export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data"> & { tool: Tool
       <Frames q={p.q} setQ={p.setQ} />
       <Indicators q={p.q} setQ={p.setQ} />
       <Lines data={p.data} q={p.q} setQ={p.setQ} />
+      <Formula data={p.data} q={p.q} setQ={p.setQ} />
       <ShowChips q={p.q} setQ={p.setQ} />
       <span className="grow" />
       <ToolRail tool={p.tool} onTool={p.onTool} enabled={p.enabled} />

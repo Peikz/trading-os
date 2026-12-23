@@ -23,11 +23,22 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from api import chart, lists, notebook, pages, research, round4, scan_hits, symbols, today_runs
+from api import (
+    chart,
+    lists,
+    notebook,
+    pages,
+    research,
+    round4,
+    scan_hits,
+    symbols,
+    today_runs,
+)
+from api import formulas as formula_page
 from api import market as market_page
 from api import practice as practice_page
 from api.serialize import records, scalar
-from trading_os import board_data, chart_series, dashboard, heat, notify, screens
+from trading_os import board_data, chart_series, dashboard, formulas, heat, notify, screens
 from trading_os.config import DEFAULT_PATH as CONFIG_PATH
 from trading_os.config import load_config
 
@@ -92,6 +103,8 @@ class ScreenSpec(BaseModel):
     filters: list[dict[str, Any]] = Field(default_factory=list)
     sort: str | None = "rs_pct"
     descending: bool = True
+    formula: str | None = None  # a yes/no formula on top of the filters (Dec 2026)
+    columns: list[dict[str, Any]] = Field(default_factory=list)  # {name, formula}
 
 
 class ScreenRun(ScreenSpec):
@@ -449,6 +462,28 @@ def create_app(data_dir: Path | str | None = None, config_path: Path | str | Non
                 data = cache.live[1]
                 when = "live (TradingView; history fields from the last close)"
         try:
+            own = screens.check_formulas(req.formula, req.columns)
+            formula_cols, formula_note = [], None
+            if own and len(data):
+                # Always the last close's bars, also beside "Live now" numbers
+                data = data.copy()
+                nodes = []
+                if "formula" in own:
+                    nodes.append(formulas.parse_condition(own["formula"]))
+                for i, c in enumerate(own.get("columns", [])):
+                    node = formulas.parse(c["formula"])
+                    nodes.append(node)
+                    values = data["ticker"].map(formula_values.of(node))
+                    if node.yes_no:
+                        values = (values != 0).astype("boolean").mask(values.isna())
+                    data[f"formula_{i}"] = values
+                    formula_cols.append(
+                        {"key": f"formula_{i}", "name": c["name"], "yes_no": node.yes_no}
+                    )
+                formula_note = formula_values.note(data["ticker"], nodes)
+                if "formula" in own:
+                    passed = data["ticker"].map(formula_values.of(nodes[0]))
+                    data = data[passed.fillna(0) != 0]
             result = screens.run(data, req.filters, None if scan else req.sort, req.descending)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -457,12 +492,15 @@ def create_app(data_dir: Path | str | None = None, config_path: Path | str | Non
         fields = [f.get("field") for f in req.filters]
         lead = ["grade", "grade_score", "tier"] if scan else []
         extra = [c for c in req.more if c in screens.FIELDS]
-        cols = list(dict.fromkeys([*lead, *screens.SHOWN, *fields, req.sort, "exchange", *extra]))
+        cols = list(dict.fromkeys([*lead, *screens.SHOWN, *fields, req.sort, "exchange", *extra,
+                                   *[c["key"] for c in formula_cols]]))  # fmt: skip
         cols = [c for c in cols if c and c in result]
         summary = " · ".join(screens.describe(f) for f in screens.check(req.filters))
         return {
             "count": int(len(result)),
             "when": when,
+            "formula_columns": formula_cols,
+            "formula_note": formula_note,
             "summary": summary or ("no filters: every hit" if scan else "no filters: every stock"),
             "columns": cols,
             "rows": records(result[cols].head(req.limit)),
@@ -498,7 +536,9 @@ def create_app(data_dir: Path | str | None = None, config_path: Path | str | Non
     @app.put("/api/screens/{name}")
     def save_screen(name: str, spec: ScreenSpec) -> dict:
         try:
-            screens.save(root(), name, spec.filters, spec.sort, spec.descending)
+            screens.save(
+                root(), name, spec.filters, spec.sort, spec.descending, spec.formula, spec.columns
+            )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return screens.load(root())
@@ -512,6 +552,7 @@ def create_app(data_dir: Path | str | None = None, config_path: Path | str | Non
         root=root, cfg=cfg, runs=runs, table=cache.table, exchanges=exchanges,
         scan_frames=cache.scan_frames,
     )  # fmt: skip
+    formula_values = formula_page.register(app, ctx)
     pages.register(app, ctx)
     chart.register(app, ctx)
     lists.register(app, ctx)

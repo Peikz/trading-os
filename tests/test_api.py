@@ -263,3 +263,65 @@ def test_a_screen_over_one_of_your_lists(data, client):
 def test_status_dot(client):
     out = client.get("/api/system/status").json()
     assert out["level"] in ("ok", "warn", "error") and out["text"]
+
+
+# --- formulas (Dec 2026): A's close rises 0.1 a bar to 18.1, volume 1000..1079; B, C and D have
+# no bars at all
+
+
+def test_a_formula_filters_the_screener_and_adds_columns(client):
+    body = {
+        "filters": [],
+        "formula": "C > AVGC20 AND V > V1",
+        "columns": [
+            {"name": "5 days", "formula": "C - C5"},
+            {"name": "", "formula": "C > O"},
+        ],
+    }
+    out = client.post("/api/screener/run", json=body).json()
+    assert out["tickers"] == [A]
+    assert out["rows"][0]["formula_0"] == pytest.approx(0.5, abs=1e-4)
+    assert out["rows"][0]["formula_1"] is True
+    assert out["formula_columns"] == [
+        {"key": "formula_0", "name": "5 days", "yes_no": False},
+        {"key": "formula_1", "name": "C > O", "yes_no": True},
+    ]
+    assert out["formula_note"].startswith("3 stocks have too little price history")
+    # It narrows with the ordinary filters, and a column can be the sort
+    body["filters"] = [{"field": "adr20_pct", "op": ">=", "value": 6}]
+    assert client.post("/api/screener/run", json=body).json()["count"] == 0
+    only = {"filters": [], "columns": body["columns"], "sort": "formula_0"}
+    every = client.post("/api/screener/run", json=only).json()
+    assert every["count"] == 4 and every["tickers"][0] == A
+    assert every["rows"][1]["formula_0"] is None and every["rows"][1]["formula_1"] is None
+
+
+def test_a_wrong_formula_says_why(client):
+    for formula, words in (("C >", "too early"), ("C - O", "gives a number")):
+        bad = client.post("/api/screener/run", json={"formula": formula})
+        assert bad.status_code == 400 and words in bad.json()["detail"]
+        assert client.put("/api/screens/x", json={"formula": formula}).status_code == 400
+    check = client.get("/api/formula/check", params={"text": "C > O && V > 1"}).json()
+    assert check == {"ok": False, "yes_no": False, "at": 6, "message": "Write AND instead of &&."}
+    assert client.get("/api/formula/check", params={"text": "C - O"}).json()["ok"]
+    assert all(e["text"] for e in client.get("/api/formula/help").json()["examples"])
+
+
+def test_a_screen_keeps_its_formula_and_columns(client):
+    spec = {"filters": [], "formula": " C > O ", "columns": [{"name": "Up", "formula": "C / C1"}]}
+    saved = client.put("/api/screens/Mine", json=spec).json()["Mine"]
+    assert saved["formula"] == "C > O"
+    assert saved["columns"] == [{"name": "Up", "formula": "C / C1"}]
+    plain = client.put("/api/screens/Plain", json={"filters": []}).json()["Plain"]
+    assert set(plain) == {"filters", "sort", "descending"}  # as before
+
+
+def test_the_chart_marks_the_bars_where_a_formula_was_true(client):
+    url = f"/api/chart/{A}"
+    out = client.get(url, params={"formula": "C >= 18", "hits": False, "fills": False}).json()
+    dots = [m for m in out["markers"] if m["shape"] == "circle"]
+    assert [m["time"] for m in dots] == [c["time"] for c in out["candles"][-2:]]
+    assert out["formula"] == {"true": 2, "known": 80, "error": None}
+    wrong = client.get(url, params={"formula": "C >"}).json()
+    assert "too early" in wrong["formula"]["error"] and len(wrong["candles"]) == 80
+    assert client.get(url).json()["formula"] is None

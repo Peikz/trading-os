@@ -24,6 +24,8 @@ from trading_os import (
     chart_series,
     clock,
     dashboard,
+    formula_bars,
+    formulas,
     journal,
     long_history,
     my_watchlists,
@@ -42,6 +44,7 @@ LINE_COLOUR = "#e53935"
 LEVEL_COLOURS = {"pivot": "#2da44e", "order stop": "#ef5350", "stop": "#ef5350",
                  "plan entry": "#2f81f7"}  # fmt: skip
 HIT_COLOUR = "#f2c94c"
+FORMULA_COLOUR = "#56ccf2"
 LIVE_MARKS = {630: "10:30"}  # the live intraday chart: the EP entry time
 NO_KEYS = (
     "Live minute bars need the Alpaca keys where the dashboard runs (ALPACA_API_KEY_ID and "
@@ -212,15 +215,17 @@ def payload(
     levels: Mapping[str, float] | None = None,
     anchors: Mapping[str, Any] | None = None,
     marks: list[Mapping] | None = None,
+    formula: str | None = None,
 ) -> dict:
     """A stock's chart as Lightweight Charts series: candles (with volume), MA/EMA lines,
     anchored VWAPs, saved trend lines (daily bars only, each with its mark id, extended to the
     last bar when saved so), markers for scan hits and fills, and the price levels. `sessions`:
-    the bars shown at first (all are sent, so you can scroll back)."""
+    the bars shown at first (all are sent, so you can scroll back). `formula`: a yes/no formula
+    (`trading_os.formulas`), a dot over every shown bar where it was true."""
     data = daily.sort_values("session_date").reset_index(drop=True)
     if data.empty:
         return {"candles": [], "lines": [], "avwaps": [], "trend": [], "markers": [],
-                "levels": [], "visible": None}  # fmt: skip
+                "levels": [], "visible": None, "formula": None}  # fmt: skip
     if fills is not None and "session_date" not in fills and "trade_date" in fills:
         fills = fills.rename(columns={"trade_date": "session_date"})
     coarse = timeframe in ("Weekly", "Monthly")  # not daily: no AVWAPs or trend lines
@@ -302,6 +307,22 @@ def payload(
                     "text": f"{'buy' if buy else 'sell'} {float(f['price']):.2f}",
                 }
             )
+    formula_info = None
+    if formula and formula.strip():
+        formula_info = {"true": 0, "known": 0, "error": None}
+        try:
+            values = formula_bars.on_chart(formulas.parse_condition(formula), data)
+        except formulas.FormulaError as exc:
+            formula_info["error"] = str(exc)
+        else:
+            hit = [t for t, v in zip(data["time"], values, strict=True) if v == v and v != 0]
+            formula_info["true"] = len(hit)
+            formula_info["known"] = int((values == values).sum())
+            markers += [
+                {"time": t, "position": "aboveBar", "shape": "circle", "color": FORMULA_COLOUR,
+                 "text": ""}
+                for t in hit
+            ]  # fmt: skip
     markers.sort(key=lambda m: m["time"])
     out_levels = [
         {"name": k, "price": float(v), "colour": LEVEL_COLOURS.get(k, "#8b949e")}
@@ -317,6 +338,7 @@ def payload(
         "markers": markers,
         "levels": out_levels,
         "visible": {"from": first, "to": data["time"].iloc[-1]} if first else None,
+        "formula": formula_info,
     }
 
 
