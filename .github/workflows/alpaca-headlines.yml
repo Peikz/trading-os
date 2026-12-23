@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "count = sample days, saves nothing; fetch = headlines into the private release"
+        description: "check = is the plain request complete, count = sample days (both save nothing); fetch = headlines into the private release"
         type: choice
-        options: [count, fetch]
+        options: [check, count, fetch]
         default: count
       first:
         description: "fetch: first month (YYYY-MM)"
@@ -43,12 +43,13 @@ jobs:
           python-version: "3.12"
       - run: uv sync --frozen --no-dev
 
-      - name: Count
-        if: ${{ inputs.mode == 'count' }}
+      - name: Check or count
+        if: ${{ inputs.mode != 'fetch' }}
         env:
           ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
           ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
-        run: uv run --frozen --no-dev python -m trading_os.headlines count
+          MODE: ${{ inputs.mode }}
+        run: uv run --frozen --no-dev python -m trading_os.headlines "$MODE"
 
       - name: Months already uploaded
         if: ${{ inputs.mode == 'fetch' }}

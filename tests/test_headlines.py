@@ -217,6 +217,32 @@ def test_count_logs_totals_only_and_estimates_the_fetch(capsys):
     assert not any(word in log for word in (*SECRETS, "2015-", "2016-"))
 
 
+def test_check_finds_items_the_plain_request_leaves_out(capsys):
+    class Partial(Service):
+        """Leaves item 2 out unless it is asked for by ticker."""
+
+        def get(self, url, params, headers, timeout):
+            wanted = params.get("symbols")
+            keep = self.items
+            self.items = [
+                i
+                for i in keep
+                if (set(i["symbols"]) & set(wanted.split(",")) if wanted else i["id"] != 2)
+            ]
+            try:
+                return super().get(url, params, headers, timeout)
+            finally:
+                self.items = keep
+
+    items = [item(1, "2024-01-10T14:00:00Z"), item(2, "2024-01-10T15:00:00Z")]
+    day = ("2024-01-10",)
+    assert hl.check(client_of(Partial(items)), ["OTHER", "QZTST"], day) == 1
+    log = capsys.readouterr().out
+    assert "plain 1 (1 pages, 0 without a ticker), newest first 1, by ticker 2" in log
+    assert "not in plain 1" in log and not any(word in log for word in SECRETS)
+    assert hl.check(client_of(Service(items)), ["QZTST"], day) == 0
+
+
 def test_main_skips_finished_months_and_refetches_the_open_one(tmp_path, monkeypatch):
     asked = []
     monkeypatch.setenv("ALPACA_API_KEY_ID", "key")
