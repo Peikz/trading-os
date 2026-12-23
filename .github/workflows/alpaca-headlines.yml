@@ -1,0 +1,76 @@
+# News headlines for all US stocks from Alpaca's news history (Dec 2026). "count" (run this
+# first) reads a few sample days and logs totals and an estimate; it saves nothing. "fetch" gets
+# id, times, headline, source and tickers (no article text), one file a month, into the
+# "headlines" release of the private data repo. Months already there are skipped: a run that
+# stopped or ran out of time is simply started again. For private, non-commercial research.
+# Manual runs only. This repo is public: counts only.
+
+name: Alpaca headlines
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "count = sample days, saves nothing; fetch = headlines into the private release"
+        type: choice
+        options: [count, fetch]
+        default: count
+      first:
+        description: "fetch: first month (YYYY-MM)"
+        default: "2015-12"
+      last:
+        description: "fetch: last month (YYYY-MM); empty = up to yesterday"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alpaca-raw   # shared with the raw-bars and delisted jobs: one heavy job on the key at a time
+  cancel-in-progress: false
+
+jobs:
+  headlines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      REPO: ${{ github.repository_owner }}/trading-os-data
+      RELEASE: headlines
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+
+      - name: Count
+        if: ${{ inputs.mode == 'count' }}
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+        run: uv run --frozen --no-dev python -m trading_os.headlines count
+
+      - name: Months already uploaded
+        if: ${{ inputs.mode == 'fetch' }}
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          if [ "$(gh repo view "$REPO" --json isPrivate -q .isPrivate)" != "true" ]; then
+            echo "the data repo is not private: nothing is fetched"; exit 1
+          fi
+          gh release view "$RELEASE" -R "$REPO" >/dev/null 2>&1 || gh release create "$RELEASE" -R "$REPO" --title "News headlines (Alpaca)" --notes "One file per month (UTC): id, times, headline, source, tickers. Private research only. Drop duplicates on id; prefer a full month over its _part file (trading_os/headlines.py)." >/dev/null
+          gh release view "$RELEASE" -R "$REPO" --json assets -q '.assets[] | select(.state == "uploaded") | .name' > existing.txt
+          echo "files in the release: $(wc -l < existing.txt)"
+
+      - name: Fetch and upload month by month
+        if: ${{ inputs.mode == 'fetch' }}
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          FIRST: ${{ inputs.first }}
+          LAST: ${{ inputs.last }}
+        run: >
+          uv run --frozen --no-dev python -m trading_os.headlines fetch
+          --first "$FIRST" --last "$LAST" --existing existing.txt
+          --repo "$REPO" --release "$RELEASE" --out out --minutes 300
