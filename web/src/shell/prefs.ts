@@ -63,6 +63,10 @@ export const arrowKeysOn = () => readPref<boolean>("arrow-keys", true);
 export const useManualRuns = () => usePref<boolean>("manual-runs", true);
 export const manualRunsOn = () => readPref<boolean>("manual-runs", true);
 
+/** The formula whose dots the Chart shows, and the Screener's last one (offered there). */
+export const CHART_FORMULA_KEY = "chart-formula";
+export const LAST_FORMULA_KEY = "last-formula";
+
 /** The stocks of the Screener's last result, for the Chart's "Last screener result" list. */
 export const LAST_SCREEN_KEY = "last-screen";
 export const readLastScreen = () => readPref<string[]>(LAST_SCREEN_KEY, []);

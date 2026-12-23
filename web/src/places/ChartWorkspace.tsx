@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type ChartData, type ChartQuery, type TrendLine } from "../api";
 import { DrawChart, type Point, type Tool } from "../components/DrawChart";
 import { setActive, syncFromRoute, useActive } from "../shell/active";
-import { CHART_SHOW, readPref, useArrowKeys, writePref } from "../shell/prefs";
+import { CHART_FORMULA_KEY, CHART_SHOW, readPref, useArrowKeys, writePref } from "../shell/prefs";
 import { nameOf, useNames } from "../shell/symbols";
 import { ALL, chartListOf, useRunPick, useTodayRuns } from "../shell/todayRun";
 import { PHONE, typing, useMedia } from "../ui/kit";
@@ -144,7 +144,8 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   );
 
   // The chart
-  const [q, setQ] = useState<ChartQuery>(() => ({ ...FIRST_QUERY, ...readPref(CHART_SHOW_KEY, CHART_SHOW) }));
+  const [q, setQ] = useState<ChartQuery>(() => ({ ...FIRST_QUERY, ...readPref(CHART_SHOW_KEY, CHART_SHOW), formula: readPref(CHART_FORMULA_KEY, "") }));
+  useEffect(() => writePref(CHART_FORMULA_KEY, q.formula ?? ""), [q.formula]);
   useEffect(() => writePref(CHART_SHOW_KEY, { hits: q.hits, fills: q.fills, levels: q.levels }), [q.hits, q.fills, q.levels]);
   const [data, setData] = useState<ChartData | null>(null);
   const [error, setError] = useState<string | null>(null);

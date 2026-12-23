@@ -18,6 +18,8 @@ from typing import Any
 
 import pandas as pd
 
+from trading_os import formulas
+
 # field -> (label, kind, group). kind: num | pct | money | bool | text
 FIELDS: dict[str, tuple[str, str, str]] = {
     "close": ("Price", "money", "Price & volume"),
@@ -84,6 +86,9 @@ LIVE = {"close", "chg_pct", "gap_pct", "volume", "dollar_volume", "market_cap", 
         "pm_change_pct", "pm_volume", "ah_change_pct", "ah_volume", "close_loc", "rvol50",
         "above_ma10", "above_ma20", "above_ma50", "above_ma200", "sector", "industry",
         "exchange", "earnings_in_sessions"}  # fmt: skip
+
+
+MAX_COLUMNS = 6  # formula columns per screen
 
 
 def label(field: str) -> str:
@@ -209,13 +214,36 @@ def load(data_dir: Path) -> dict[str, dict]:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+def check_formulas(formula: str | None, columns: Iterable[Mapping[str, Any]]) -> dict:
+    """A screen's own formula and formula columns (`trading_os.formulas`) as they are saved: only
+    the ones it has. ValueError says what is wrong with one."""
+    out: dict[str, Any] = {}
+    if formula and formula.strip():
+        formulas.parse_condition(formula)
+        out["formula"] = formula.strip()
+    kept = []
+    for c in columns:
+        text = str(c.get("formula") or "").strip()
+        formulas.parse(text)
+        kept.append({"name": str(c.get("name") or "").strip()[:60] or text[:60], "formula": text})
+    if len(kept) > MAX_COLUMNS:
+        raise ValueError(f"A screen can have at most {MAX_COLUMNS} formula columns.")
+    if kept:
+        out["columns"] = kept
+    return out
+
+
 def save(data_dir: Path, name: str, filters: Iterable[Mapping[str, Any]], sort: str | None,
-         descending: bool = True) -> None:  # fmt: skip
+         descending: bool = True, formula: str | None = None,
+         columns: Iterable[Mapping[str, Any]] = ()) -> None:  # fmt: skip
     name = (name or "").strip()
     if not name:
         raise ValueError("Give the screen a name.")
     screens = load(data_dir)
-    screens[name] = {"filters": check(filters), "sort": sort, "descending": descending}
+    screens[name] = {
+        "filters": check(filters), "sort": sort, "descending": descending,
+        **check_formulas(formula, columns),
+    }  # fmt: skip
     p = path(data_dir)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(screens, indent=1, sort_keys=True) + "\n", encoding="utf-8")

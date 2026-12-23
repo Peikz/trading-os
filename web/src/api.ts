@@ -178,6 +178,27 @@ export interface ScreenSpec {
   filters: Filter[];
   sort: string | null;
   descending: boolean;
+  /** Your own yes/no formula, on top of the filters. */
+  formula?: string | null;
+  /** Your own formula columns. */
+  columns?: FormulaColumn[];
+}
+
+export interface FormulaColumn {
+  name: string;
+  formula: string;
+}
+
+export interface FormulaCheck {
+  ok: boolean;
+  yes_no: boolean;
+  message: string | null;
+  at: number | null;
+}
+
+export interface FormulaHelp {
+  examples: { name: string; text: string; yes_no: boolean }[];
+  words: [string, string][];
 }
 
 export interface ScreenerMeta {
@@ -210,6 +231,9 @@ export interface ScreenResult {
   tv_list: string;
   /** Each stock's TradingView chart address (`board_data.tradingview_url`). */
   tv?: Record<string, string>;
+  formula_columns?: { key: string; name: string; yes_no: boolean }[];
+  /** What a formula could not see (too little history, missing days), in words. */
+  formula_note?: string | null;
   signal_ids: Record<string, string>;
 }
 
@@ -437,6 +461,8 @@ export interface ChartData {
   markers: ChartMarker[];
   levels: Level[];
   visible: { from: string; to: string } | null;
+  /** Your formula's dots: on how many of the bars it could be worked out on, or what is wrong. */
+  formula?: { true: number; known: number; error: string | null } | null;
   quick_anchors: Record<string, string>;
   marks: Row[];
   dates: string[];
@@ -913,6 +939,8 @@ export interface ChartQuery {
   fills: boolean;
   levels: boolean;
   anchors: string[];
+  /** Dots on the bars where this yes/no formula was true. */
+  formula?: string;
 }
 
 export const INDICATORS = [
@@ -1067,6 +1095,7 @@ export const api = {
       fills: String(q.fills),
       levels: String(q.levels),
       anchors: q.anchors.join(","),
+      ...(q.formula ? { formula: q.formula } : {}),
     });
     return request<ChartData>(`/api/chart/${enc(ticker)}?${p}`);
   },
@@ -1184,6 +1213,8 @@ export const api = {
   },
   runs: () => request<RunInfo[]>("/api/runs"),
   runScans: (id: string) => request<RunScans>(`/api/runs/${encodeURIComponent(id)}/scans`),
+  formulaHelp: () => request<FormulaHelp>("/api/formula/help"),
+  checkFormula: (text: string) => request<FormulaCheck>(`/api/formula/check?text=${enc(text)}`),
   screenerMeta: () => request<ScreenerMeta>("/api/screener/meta"),
   options: (field: string) =>
     request<string[]>(`/api/screener/options/${encodeURIComponent(field)}`),

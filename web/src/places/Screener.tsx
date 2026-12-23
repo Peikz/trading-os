@@ -16,11 +16,12 @@ import {
   type Spark,
 } from "../api";
 import { GradeBadge } from "../components/Card";
+import { FormulaMenu } from "../components/FormulaMenu";
 import { MiniCandles } from "../components/MiniCandles";
 import { download, formatValue } from "../format";
 import { describeFilter, FilterRow } from "../pages/Screener";
 import { openChart } from "../shell/active";
-import { useArrowKeys, usePref, writeLastScreen } from "../shell/prefs";
+import { LAST_FORMULA_KEY, useArrowKeys, usePref, writeLastScreen, writePref } from "../shell/prefs";
 import { nameOf, useNames } from "../shell/symbols";
 import { useEarlierRuns, useRunPick, useTodayRuns } from "../shell/todayRun";
 import { Icon } from "../ui/Icon";
@@ -34,7 +35,7 @@ import { GradeBlocks, ScanTab } from "./screener/ScanTab";
 
 type Page = "hits" | "screen";
 type ViewName = "Overview" | "Technical" | "Setup" | "Scan table";
-type Kind = "text" | "grade" | "money" | "pct" | "pp" | "num" | "x" | "r" | "win" | "bool" | "spark" | "runs";
+type Kind = "text" | "grade" | "money" | "pct" | "pp" | "num" | "x" | "r" | "win" | "bool" | "spark" | "runs" | "own";
 interface Col {
   key: string;
   label: string;
@@ -87,13 +88,15 @@ function show(kind: Kind, v: unknown): string {
       return `${v >= 0 ? "+" : ""}${v.toFixed(2)}R`;
     case "win":
       return `${v.toFixed(0)}%`;
+    case "own":
+      return v.toLocaleString("en-US", { maximumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2 });
     case "num":
       return Number.isInteger(v) ? String(v) : v.toFixed(1);
     default:
       return String(v);
   }
 }
-const NUMERIC: Kind[] = ["money", "pct", "pp", "num", "x", "r", "win"];
+const NUMERIC: Kind[] = ["money", "pct", "pp", "num", "x", "r", "win", "own"];
 
 function gradeFilter(g: (typeof GRADES)[number], rec: Rec): boolean {
   const grade = String(rec.grade ?? "");
@@ -123,6 +126,9 @@ export function Screener({ tab, params }: { tab: string; params: URLSearchParams
   const [error, setError] = useState<string | null>(null);
   const [bar, setBar] = useState<React.ReactNode>(null);
   const [tvList, setTvList] = useState("");
+  const [own, setOwn] = useState<Col[]>([]); // your formula columns
+  const [note, setNote] = useState<string | null>(null);
+  const [loading, setLoading] = useState("Loading…");
   const [sort, setSort] = useState<{ key: string; down: boolean } | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   useEffect(() => {
@@ -134,7 +140,12 @@ export function Screener({ tab, params }: { tab: string; params: URLSearchParams
   const runs = useTodayRuns();
   const scanTab = page === "hits" && hitScan.scan !== null;
   const shownView: ViewName = view === SCAN_VIEW && !scanTab ? "Overview" : view;
-  const cols = (page === "hits" ? HIT_VIEWS : SCREEN_VIEWS)[shownView];
+  // Your formula columns come right after the ticker, in every column view
+  const cols = useMemo(() => {
+    if (page === "hits") return HIT_VIEWS[shownView];
+    const [first, ...rest] = SCREEN_VIEWS[shownView];
+    return first ? [first, ...own, ...rest] : [];
+  }, [page, shownView, own]);
   const sorted = useMemo(() => {
     if (!rows || !sort) return rows;
     const kind = cols.find((c) => c.key === sort.key)?.kind;
@@ -184,7 +195,7 @@ export function Screener({ tab, params }: { tab: string; params: URLSearchParams
     <div className="filter-bar" role="toolbar" aria-label="Filters">
       <div className="fb-left">{bar}</div>
       <span className="grow" />
-      <span className="muted fb-count" aria-live="polite">{error ? "" : rows === null ? "Loading…" : count}</span>
+      <span className="muted fb-count" aria-live="polite">{error ? "" : rows === null ? loading : count}</span>
       <div className="seg-line" role="group" aria-label="View">
         <button aria-pressed={mode === "table"} onClick={() => setMode("table")}>Table</button>
         <button aria-pressed={mode === "charts"} onClick={() => setMode("charts")}>Charts</button>
@@ -209,6 +220,7 @@ export function Screener({ tab, params }: { tab: string; params: URLSearchParams
           ))}
         </div>
         {error && <p className="error sc-pad">{error}</p>}
+        {page === "screen" && note && !error && rows !== null && <p className="muted sc-pad">{note}.</p>}
         {rows !== null && rows.length === 0 && !error && (
           <p className="muted sc-pad">{page === "hits" ? "No scan hits match these filters." : "No stocks match these filters."}</p>
         )}
@@ -217,7 +229,7 @@ export function Screener({ tab, params }: { tab: string; params: URLSearchParams
         {sorted && sorted.length > 0 && mode === "table" && !phone && shownView !== SCAN_VIEW && (
           <DataTable cols={cols} rows={sorted} sort={sort} onSort={(k) => setSort((s) => (s?.key !== k ? { key: k, down: true } : s.down ? { key: k, down: false } : null))} current={current ? key(current) : null} keyOf={key} onSelect={(r) => setSel(key(r))} onOpen={open} />
         )}
-        {sorted && sorted.length > 0 && mode === "table" && phone && shownView !== SCAN_VIEW && <PhoneRows rows={sorted} onOpen={open} page={page} />}
+        {sorted && sorted.length > 0 && mode === "table" && phone && shownView !== SCAN_VIEW && <PhoneRows rows={sorted} onOpen={open} page={page} own={page === "screen" ? own : []} />}
         {scanTab && shownView !== SCAN_VIEW && mode === "table" && <GradeBlocks run={hitScan.run} scan={hitScan.scan!} runs={runs} slots={hitScan.slots} />}
       </section>
       {!phone && mode === "table" && shownView !== SCAN_VIEW && <Preview rec={current} source={page === "hits" ? "A scan hit." : "A screen is a list to look at: no grade, no buy."} onOpen={() => current && open(current)} />}
@@ -227,7 +239,7 @@ export function Screener({ tab, params }: { tab: string; params: URLSearchParams
   const common = { setRows, setCount, setError, setBar, setTvList, view: shownView === SCAN_VIEW ? "Overview" : shownView, setHitScan };
   return (
     <div className="sc-place">
-      {page === "hits" ? <HitsData {...common} key="hits" /> : <ScreenData {...common} params={params} key="screen" />}
+      {page === "hits" ? <HitsData {...common} key="hits" /> : <ScreenData {...common} params={params} sort={sort} setOwn={setOwn} setNote={setNote} setLoading={setLoading} key="screen" />}
       {filterBar}
       {body}
     </div>
@@ -334,7 +346,25 @@ function ScanMenu({ scans, value, onPick }: { scans: { id: string; label: string
 }
 
 /** Screener: a saved or example screen, your filter chips, Last close / Live now. */
-function ScreenData({ setRows, setCount, setError, setBar, setTvList, view, params }: Common & { params: URLSearchParams }) {
+function ScreenData({
+  setRows,
+  setCount,
+  setError,
+  setBar,
+  setTvList,
+  view,
+  params,
+  sort,
+  setOwn,
+  setNote,
+  setLoading,
+}: Common & {
+  params: URLSearchParams;
+  sort: { key: string; down: boolean } | null;
+  setOwn: (c: Col[]) => void;
+  setNote: (s: string | null) => void;
+  setLoading: (s: string) => void;
+}) {
   const [meta, setMeta] = useState<ScreenerMeta | null>(null);
   const sector = params.get("sector");
   const [name, setName] = useState<string>("");
@@ -344,6 +374,11 @@ function ScreenData({ setRows, setCount, setError, setBar, setTvList, view, para
   const [live, setLive] = useState(false);
   const [result, setResult] = useState<ScreenResult | null>(null);
   const [version, setVersion] = useState(0);
+  // More stocks than one table takes: a header click then sorts all of them, on the server
+  const [capped, setCapped] = useState(false);
+  const orderKey = capped && sort ? sort.key : spec.sort;
+  const orderDown = capped && sort ? sort.down : spec.descending;
+  const hasFormula = Boolean(spec.formula || spec.columns?.length);
   useEffect(() => {
     api.screenerMeta().then(setMeta, (e: Error) => setError(e.message));
   }, [setError]);
@@ -357,14 +392,20 @@ function ScreenData({ setRows, setCount, setError, setBar, setTvList, view, para
   const more = useMemo(() => SCREEN_VIEWS[view].map((c) => c.key).filter((k) => !["ticker", "spark"].includes(k)), [view]);
   useEffect(() => {
     let on = true;
+    let slow: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       setRows(null);
+      setLoading("Loading…");
+      if (hasFormula) slow = setTimeout(() => setLoading("Loading price history: the first formula of the day can take a minute…"), 3000);
       api
-        .runScreen({ ...spec, source: "all", data: live ? "live" : "close", more })
+        .runScreen({ ...spec, sort: orderKey, descending: orderDown, source: "all", data: live ? "live" : "close", more })
         .then(
           (r) => {
             if (!on) return;
             setResult(r);
+            setCapped(r.count > r.rows.length);
+            setOwn((r.formula_columns ?? []).map((c) => ({ key: c.key, label: c.name, kind: c.yes_no ? "bool" : "own" })));
+            setNote(r.formula_note ?? null);
             setRows(r.rows.map((x) => ({ ...x, tv: r.tv?.[String(x.ticker)] })) as Rec[]);
             setError(null);
             setCount(`${r.count} ${r.count === 1 ? "stock" : "stocks"} · ${r.when}`);
@@ -375,18 +416,25 @@ function ScreenData({ setRows, setCount, setError, setBar, setTvList, view, para
             setError(e.message);
             setRows([]);
           },
-        );
+        )
+        .finally(() => clearTimeout(slow));
     }, 250);
     return () => {
       on = false;
       clearTimeout(timer);
+      clearTimeout(slow);
     };
-  }, [spec, live, more, version, setRows, setError, setCount, setTvList]);
+  }, [spec, hasFormula, orderKey, orderDown, live, more, version, setRows, setError, setCount, setTvList, setOwn, setNote, setLoading]);
 
   useEffect(() => {
     if (!meta) return;
     const fields = Object.keys(meta.fields);
+    const applyFormula = (formula: string) => {
+      writePref(LAST_FORMULA_KEY, formula); // offered on the Chart
+      setSpec((s) => ({ ...s, formula }));
+    };
     const pickScreen = (n: string, s: ScreenSpec) => {
+      if (s.formula) writePref(LAST_FORMULA_KEY, s.formula);
       setName(n);
       setSpec(s);
     };
@@ -419,7 +467,37 @@ function ScreenData({ setRows, setCount, setError, setBar, setTvList, view, para
             onRemove={() => setSpec((s) => ({ ...s, filters: s.filters.filter((_, k) => k !== i) }))}
           />
         ))}
+        {spec.formula && (
+          <OwnChip what="formula" text={spec.formula} onRemove={() => setSpec((s) => ({ ...s, formula: null }))}>
+            <FormulaMenu button={spec.formula} className="edit" title={spec.formula} dialog="Edit the formula" initial={spec.formula} actions={[{ label: "Use as filter", yesNo: true, run: applyFormula }]} />
+          </OwnChip>
+        )}
+        {(spec.columns ?? []).map((c, i) => (
+          <OwnChip key={`${i}|${c.name}|${c.formula}`} what="column" text={c.name} onRemove={() => setSpec((s) => ({ ...s, columns: (s.columns ?? []).filter((_, k) => k !== i) }))}>
+            <FormulaMenu
+              button={`Column: ${c.name}`}
+              className="edit"
+              title={c.formula}
+              dialog="Edit the column"
+              initial={c.formula}
+              initialName={c.name}
+              named
+              actions={[{ label: "Save column", run: (formula, n) => setSpec((s) => ({ ...s, columns: (s.columns ?? []).map((x, k) => (k === i ? { name: n || formula, formula } : x)) })) }]}
+            />
+          </OwnChip>
+        ))}
         <AddFilter meta={meta} fields={fields} onAdd={(f) => setSpec((s) => ({ ...s, filters: [...s.filters, f] }))} />
+        <FormulaMenu
+          button="+ Formula"
+          className="fbtn dashed"
+          title="Write your own condition or column, in TC2000's notation"
+          dialog="Add a formula"
+          named
+          actions={[
+            { label: spec.formula ? "Replace the formula filter" : "Use as filter", yesNo: true, run: applyFormula },
+            { label: "Add as column", run: (formula, n) => setSpec((s) => ({ ...s, columns: [...(s.columns ?? []), { name: n || formula, formula }] })) },
+          ]}
+        />
         <div className="seg-line" role="group" aria-label="Data">
           <button aria-pressed={!live} onClick={() => setLive(false)}>Last close</button>
           <button aria-pressed={live} onClick={() => setLive(true)}>Live now</button>
@@ -442,6 +520,18 @@ function ScreenData({ setRows, setCount, setError, setBar, setTvList, view, para
   void version;
   void setVersion;
   return null;
+}
+
+/** The chip of your own formula or column: its text opens the editor, the cross removes it. */
+function OwnChip({ what, text, onRemove, children }: { what: string; text: string; onRemove: () => void; children: React.ReactNode }) {
+  return (
+    <span className="fchip own">
+      {children}
+      <button aria-label={`Remove ${what}: ${text}`} onClick={onRemove}>
+        <Icon name="x" size={14} />
+      </button>
+    </span>
+  );
 }
 
 function FilterChip({ text, editor, onRemove }: { text: string; editor: React.ReactNode; onRemove: () => void }) {
@@ -694,7 +784,7 @@ function DataTable({
 }
 
 /** The phone's rows (the approved mockup): grade, ticker with setup and RVOL, chart, last and change. */
-function PhoneRows({ rows, onOpen, page }: { rows: Rec[]; onOpen: (r: Rec) => void; page: Page }) {
+function PhoneRows({ rows, onOpen, page, own }: { rows: Rec[]; onOpen: (r: Rec) => void; page: Page; own: Col[] }) {
   const { sparks, watch } = useVisibleSparks();
   return (
     <ul className="plist screener" aria-label="Results">
@@ -708,7 +798,7 @@ function PhoneRows({ rows, onOpen, page }: { rows: Rec[]; onOpen: (r: Rec) => vo
               <span className="pl-main">
                 <b>{String(r.ticker)}</b>
                 <small className="muted">
-                  {[typeof r.scan_label === "string" ? r.scan_label : nameOf(String(r.ticker)), num(r.rvol50) !== null ? `RVOL ${num(r.rvol50)!.toFixed(1)}` : ""].filter(Boolean).join(" · ")}
+                  {[typeof r.scan_label === "string" ? r.scan_label : nameOf(String(r.ticker)), num(r.rvol50) !== null ? `RVOL ${num(r.rvol50)!.toFixed(1)}` : "", ...own.map((c) => `${c.label} ${show(c.kind, r[c.key])}`)].filter(Boolean).join(" · ")}
                 </small>
               </span>
               <Sparkline closes={sparks[String(r.ticker)]} />
