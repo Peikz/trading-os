@@ -3,10 +3,11 @@
 `check` asks for a few weekdays in several ways (whole market at once, newest first, by ticker
 in groups) and logs how many items each way returns: it shows whether the plain request is
 complete. `count` reads sample days spread over the whole period and logs totals and an
-estimate. Both save nothing. `fetch` writes one file per calendar month (UTC) and hands each one to `upload`
-as soon as the month is complete, so a stopped run loses at most the month it was in; months
-already in the release are skipped. The current month, up to yesterday, gets the name
-`headlines_YYYY-MM_part.parquet`: it never counts as finished and is fetched again by the next run.
+estimate. Both save nothing. `fetch` writes one file per calendar month (UTC) and hands each one
+to `upload` as soon as the month is complete, so a stopped run loses at most the month it was
+in; months already in the release are skipped. The current month, up to yesterday, gets the name
+`headlines_YYYY-MM_part.parquet`: it never counts as finished and is fetched again by the next
+run.
 
 Kept per item: id, created_at, updated_at, headline, source, symbols. No article text, summary,
 author or images: those fields never leave the response. Two things for whoever reads the files:
