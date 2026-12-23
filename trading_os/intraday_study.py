@@ -392,6 +392,29 @@ def _compact(bars: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def write_month(out_dir, month: str, run: str, frames: list, done: list) -> int:
+    """One month's bars and the stock-days asked for, in files of their own (never overwritten).
+    Returns the number of bars."""
+    from trading_os.store import PARQUET_OPTIONS
+
+    stem, n = f"{month}_{run}", 1
+    while (out_dir / f"{stem}{ASKED}").exists():  # two runs in one second (tests)
+        stem, n = f"{month}_{run}{n:02d}", n + 1
+    month_bars = (
+        pd.concat(frames, ignore_index=True)
+        if frames
+        else pd.DataFrame(columns=[*BAR_COLUMNS, "session_date", "kind"])
+    )
+    for name, frame in (
+        (f"{stem}.parquet", month_bars),
+        (f"{stem}{ASKED}", pd.DataFrame(done, columns=["session_date", "ticker", "kind"])),
+    ):
+        tmp = out_dir / (name + ".tmp")
+        frame.to_parquet(tmp, **PARQUET_OPTIONS)
+        tmp.replace(out_dir / name)
+    return len(month_bars)
+
+
 def fetch(client, windows: pd.DataFrame, out_dir, deadline: float | None = None) -> dict:
     """Bars for the stock-days in `windows` not asked for before, newest month first.
 
@@ -402,7 +425,6 @@ def fetch(client, windows: pd.DataFrame, out_dir, deadline: float | None = None)
     from pathlib import Path
 
     from trading_os.logsafe import status
-    from trading_os.store import PARQUET_OPTIONS
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -432,23 +454,9 @@ def fetch(client, windows: pd.DataFrame, out_dir, deadline: float | None = None)
             frames = [f for f in pool.map(one, tasks) if f is not None]
         if not done:
             continue
-        stem, n = f"{month}_{run}", 1
-        while (out_dir / f"{stem}{ASKED}").exists():  # two runs in one second (tests)
-            stem, n = f"{month}_{run}{n:02d}", n + 1
-        month_bars = (
-            pd.concat(frames, ignore_index=True)
-            if frames
-            else pd.DataFrame(columns=[*BAR_COLUMNS, "session_date", "kind"])
-        )
-        for name, frame in (
-            (f"{stem}.parquet", month_bars),
-            (f"{stem}{ASKED}", pd.DataFrame(done, columns=["session_date", "ticker", "kind"])),
-        ):
-            tmp = out_dir / (name + ".tmp")
-            frame.to_parquet(tmp, **PARQUET_OPTIONS)
-            tmp.replace(out_dir / name)
+        n_bars = write_month(out_dir, month, run, frames, done)
         written[month] = len(done)
-        status(f"Intraday minutes: {month}: {len(done)} stock-days, {len(month_bars)} bars")
+        status(f"Intraday minutes: {month}: {len(done)} stock-days, {n_bars} bars")
     status(f"Intraday minutes: {len(written)} months, {sum(written.values())} stock-days added")
     return written
 
@@ -895,12 +903,14 @@ def _main(argv: list[str] | None = None) -> int:
     from trading_os import history
     from trading_os.alpaca import AlpacaClient
     from trading_os.config import load_config
+    from trading_os.keyed_bars import fetch_months, with_keys
     from trading_os.logsafe import status
 
     started = time.time()  # --minutes counts from here, candidates included (job time limit)
     parser = argparse.ArgumentParser(description="Minute-bar entry and exit study")
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--fetch", type=Path, help="folder of the minute files to add to")
+    parser.add_argument("--keys", type=Path, help="keys.parquet of the joined delisted stocks")
     parser.add_argument("--minutes", type=int, default=0, help="stop fetching after N minutes")
     parser.add_argument("--run", type=Path, help="folder of downloaded minute files: run it")
     parser.add_argument("--long-bars", type=Path, help="Alpaca yearly bar files (10 years)")
@@ -964,7 +974,13 @@ def _main(argv: list[str] | None = None) -> int:
             status("Intraday study: ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY not set")
             return 1
         deadline = started + args.minutes * 60 if args.minutes else None
-        fetch(AlpacaClient(key, secret), fetch_windows(cands, sessions), args.fetch, deadline)
+        client, keys = with_keys(AlpacaClient(key, secret), args.keys)
+        if keys:  # the delisted stocks: each on its own, several days in one request
+            asks = fetch_windows(cands[cands["ticker"].isin(set(keys))], sessions)
+            fetch_months(client, asks, keys, args.fetch, deadline)
+        others = cands[~cands["ticker"].isin(set(keys))]
+        if len(others):
+            fetch(client, fetch_windows(others, sessions), args.fetch, deadline)
     if args.run and g is not None:
         trades = run_study(g, tickers, sessions, cands, args.run, cfg)
         folder = args.data_dir / "data" / "intraday_study" / sessions[-1].isoformat()

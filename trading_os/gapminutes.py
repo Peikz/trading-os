@@ -26,6 +26,7 @@ from pathlib import Path
 import pandas as pd
 
 from trading_os.alpaca import SYMBOL_SHAPE, AlpacaClient
+from trading_os.keyed_bars import alive, with_keys
 from trading_os.logsafe import status
 
 GAP_RATIO = 1.20  # open / prior close
@@ -350,6 +351,11 @@ def _main(argv: list[str] | None = None) -> int:
     b.add_argument("--month", required=True, help="YYYY-MM")
     b.add_argument("--out", type=Path, required=True)
     b.add_argument("--extra", type=Path, help="parquet or CSV of extra (symbol, day) pairs")
+    b.add_argument(
+        "--keys",
+        type=Path,
+        help="keys.parquet of the joined delisted stocks: ask for those stocks only",
+    )
     b.add_argument("--estimate-only", action="store_true", help="find the pairs, fetch no minutes")
     c = sub.add_parser("check", help="count the files and rows in a folder")
     c.add_argument("folder", type=Path)
@@ -363,17 +369,20 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "check":
         return check(args.folder)
-    client = _client()
+    keyed = getattr(args, "keys", None)
+    client, keys = with_keys(_client(), keyed)
     if client is None:
         return 1
-    assets = _all_assets(client)
+    assets = [] if keyed else _all_assets(client)
     if args.cmd == "probe":
         probed, found = probe_delisted(client, assets)
         status(f"Gap minutes probe: {probed} delisted stocks tried, {found} returned bars")
         return 0
 
-    symbols = common_stocks(assets)
+    symbols = alive(keys, month_bounds(args.month)[0]) if keyed else common_stocks(assets)
     extra = read_extra(args.extra)
+    if keyed:  # the other pairs of the list are in the held files already
+        extra = extra[extra["symbol"].isin(set(symbols))]
     pairs, sessions = month_pairs(client, symbols, args.month, extra)
     est = estimate(pairs)
     daily_requests = 3 * math.ceil(len(symbols) / DAILY_BATCH)
@@ -392,7 +401,7 @@ def _main(argv: list[str] | None = None) -> int:
     from trading_os.store import PARQUET_OPTIONS
 
     args.out.mkdir(parents=True, exist_ok=True)
-    path = args.out / output_name(args.month)
+    path = args.out / (("delisted_" if keyed else "") + output_name(args.month))
     tmp = path.with_name(path.name + ".tmp")
     frame.to_parquet(tmp, **PARQUET_OPTIONS)
     tmp.replace(path)

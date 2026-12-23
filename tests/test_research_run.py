@@ -1,6 +1,8 @@
 """The research runner: plan checks, splitting, and a log that never shows script output."""
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -54,6 +56,9 @@ def test_plan_name_is_checked(repo, name):
         {"commands": [["good.py"]], "packs": ["other"]},
         {"commands": [["good.py"]], "packs": ["bars30-*"]},
         {"commands": [["good.py"]], "packs": ["bars30-2016 core"]},
+        {"commands": [["good.py"]], "packs": ["minutes"]},
+        {"commands": [["good.py"]], "packs": ["minutes-20161"]},
+        {"commands": [["good.py"]], "packs": ["rebuild-2016"]},
         {"commands": [["good.py"]], "packs": [["core"]]},
         {"commands": [["good.py"]], "workers": 0},
     ],
@@ -87,3 +92,17 @@ def test_run_writes_results_and_keeps_output_private(repo, tmp_path, capsys):
 def test_a_year_of_30_minute_bars_is_a_pack(repo):
     write(repo, {"packs": ["core", "bars30-2016", "bars30-2026"], "commands": [["good.py", "a"]]})
     assert rr.load_plan(repo, "demo")["packs"] == ["core", "bars30-2016", "bars30-2026"]
+
+
+def test_the_rebuild_packs_and_a_year_of_minute_bars(repo):
+    packs = ["core", "grid", "ext", "rebuild", "delisted", "minutes-2016", "minutes-2026"]
+    write(repo, {"packs": packs, "commands": [["good.py", "a"]]})
+    assert rr.load_plan(repo, "demo")["packs"] == packs
+
+
+def test_every_year_pack_has_a_download_of_its_own_in_the_workflow():
+    """Else the workflow would look for a `minutes-2016.tar` that does not exist."""
+    root = Path(rr.__file__).resolve().parents[1]
+    flow = (root / ".github" / "workflows" / "research-run.yml").read_text(encoding="utf-8")
+    for kind, release in (("bars30", "open-minutes"), ("minutes", "intraday-minutes")):
+        assert re.search(rf"{kind}-\*\).*\n\s+gh release download {release} ", flow)
