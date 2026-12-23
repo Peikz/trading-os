@@ -51,6 +51,7 @@ from trading_os.gapminutes import (
     month_range,
     sessions_of,
 )
+from trading_os.keyed_bars import alive, with_keys
 from trading_os.logsafe import status
 
 STAGES = ("open5", "days", "bars30")
@@ -495,8 +496,10 @@ def build_days(client, ranks: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     return frame.sort_values(["symbol", "day", "ts"]).reset_index(drop=True), requests_
 
 
-def load_open5(folder: Path, months: Iterable[str]) -> pd.DataFrame:
-    files = [folder / open5_name(m) for m in months if (folder / open5_name(m)).exists()]
+def load_open5(folder: Path, months: Iterable[str], *, with_delisted: bool = False) -> pd.DataFrame:
+    prefixes = ("", "delisted_") if with_delisted else ("",)
+    paths = [folder / (p + open5_name(m)) for m in months for p in prefixes]
+    files = [f for f in paths if f.exists()]
     frames = [pd.read_parquet(f) for f in files]
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=OPEN5_COLUMNS)
 
@@ -531,6 +534,11 @@ def _client() -> AlpacaClient | None:
     return make_client(key, secret)
 
 
+def _prefix(keys: Path | None) -> str:
+    """Files of the delisted stocks get their own names: the held files are never replaced."""
+    return "delisted_" if keys else ""
+
+
 def _universe(client, extra: list[str]) -> list[str]:
     assets = [{**a, "status": s} for s in ("active", "inactive") for a in client.assets(s)]
     return sorted(set(common_stocks(assets)) | set(extra))
@@ -548,16 +556,27 @@ def _main(argv: list[str] | None = None) -> int:
     o.add_argument("--month", required=True)
     o.add_argument("--out", type=Path, required=True)
     o.add_argument("--extra", type=Path, help="text file of extra symbols, one per line")
+    o.add_argument(
+        "--keys",
+        type=Path,
+        help="keys.parquet of the joined delisted stocks: ask for those stocks only",
+    )
     o.add_argument("--estimate-only", action="store_true")
     b = sub.add_parser("bars30", help="build months of 30-minute bars of every stock")
     b.add_argument("--months", required=True, help="space-separated YYYY-MM list or FIRST..LAST")
     b.add_argument("--out", type=Path, required=True)
     b.add_argument("--extra", type=Path, help="text file of extra symbols, one per line")
+    b.add_argument(
+        "--keys",
+        type=Path,
+        help="keys.parquet of the joined delisted stocks: ask for those stocks only",
+    )
     b.add_argument("--estimate-only", action="store_true")
     d = sub.add_parser("days", help="rank one month and fetch full-day bars")
     d.add_argument("--month", required=True)
     d.add_argument("--inputs", type=Path, required=True, help="folder with the open5 files")
     d.add_argument("--out", type=Path, required=True)
+    d.add_argument("--keys", type=Path, help="keys.parquet of the joined delisted stocks")
     d.add_argument("--estimate-only", action="store_true")
     c = sub.add_parser("check", help="count the files and rows in a folder")
     c.add_argument("folder", type=Path)
@@ -576,11 +595,12 @@ def _main(argv: list[str] | None = None) -> int:
         return check(args.folder)
 
     if args.cmd == "open5":
-        client = _client()
+        client, keys = with_keys(_client(), args.keys)
         if client is None:
             return 1
         extra = read_symbols(args.extra)
-        symbols = _universe(client, extra)
+        month_first = month_bounds(args.month)[0]
+        symbols = alive(keys, month_first) if args.keys else _universe(client, extra)
         frame, est, n_sessions = build_open5(
             client, symbols, args.month, estimate_only=args.estimate_only
         )
@@ -592,18 +612,20 @@ def _main(argv: list[str] | None = None) -> int:
         if args.estimate_only:
             return 0
         status(f"Open minutes open5 {args.month}: {len(frame)} rows")
-        write_parquet(frame, args.out / open5_name(args.month))
+        write_parquet(frame, args.out / (_prefix(args.keys) + open5_name(args.month)))
         return 0
 
     if args.cmd == "bars30":
-        client = _client()
+        client, keys = with_keys(_client(), args.keys)
         if client is None:
             return 1
         extra = read_symbols(args.extra)
-        symbols = _universe(client, extra)
+        symbols = [] if args.keys else _universe(client, extra)
         months = [m for part in args.months.split() for m in month_range(part)]
         total = {"requests": 0.0, "minutes": 0.0}
         for month in months:
+            if args.keys:
+                symbols = alive(keys, month_bounds(month)[0])
             frame, est = build_bars30(client, symbols, month, estimate_only=args.estimate_only)
             total = {k: total[k] + est[k] for k in total}
             if args.estimate_only:
@@ -614,7 +636,7 @@ def _main(argv: list[str] | None = None) -> int:
                 )
                 continue
             status(f"Open minutes bars30 {month}: {len(frame)} rows")
-            write_parquet(frame, args.out / bars30_name(month))
+            write_parquet(frame, args.out / (_prefix(args.keys) + bars30_name(month)))
         if args.estimate_only:
             status(
                 f"Open minutes bars30 total {len(months)} months: about "
@@ -623,7 +645,8 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
 
     first, last = month_bounds(args.month)
-    frame = load_open5(args.inputs, [previous_month(args.month), args.month])
+    pair = [previous_month(args.month), args.month]
+    frame = load_open5(args.inputs, pair, with_delisted=args.keys is not None)
     ranks = rank_open5(frame, first, last)
     est = estimate_days(ranks)
     status(
@@ -634,13 +657,13 @@ def _main(argv: list[str] | None = None) -> int:
     )
     if args.estimate_only:
         return 0
-    client = _client()
+    client, _ = with_keys(_client(), args.keys)
     if client is None:
         return 1
     bars, requests_ = build_days(client, ranks)
     status(f"Open minutes days {args.month}: {requests_} requests, {len(bars)} minute rows")
-    write_parquet(ranks, args.out / rank_name(args.month))
-    write_parquet(bars, args.out / day_name(args.month))
+    write_parquet(ranks, args.out / (_prefix(args.keys) + rank_name(args.month)))
+    write_parquet(bars, args.out / (_prefix(args.keys) + day_name(args.month)))
     return 0
 
 
