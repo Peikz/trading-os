@@ -4,17 +4,23 @@ A plan is `research-lib/plans/<name>.json` in trading-os-data:
 
     {"packs": ["core"], "workers": 4, "commands": [["cloud_check.py", "2016-21", "0", "25"], ...]}
 
-- packs: input archives on the private `research-inputs` release (core, grid, ext, rebuild,
-  delisted); `minutes-2016` ... : one year of the intraday study's minute bars, straight from the
-  private `intraday-minutes` release (0.3 to 1.2 GB a year), into minutes/; and
+- packs: input archives on the private `research-inputs` release (core, grid, ext, rebuild);
+  `delisted`: the daily bars of the release `bars-alpaca-delisted`, into delisted/;
+  `minutes-2016` ... : one year of the intraday study's minute bars, straight from the private
+  `intraday-minutes` release (0.3 to 1.2 GB a year), into minutes/, and with the pack `delisted`
+  also that year's delisted stocks, which must have been fetched to the end;
+  `run-<plan>-<run number>`: the results of an earlier run, into runs/<plan>/; and
   `bars30-2016` ... `bars30-2099`: one year of 30-minute bars, straight from the monthly files of
   the private `open-minutes` release (about 235 MB a year), into bars30/
+- command_packs (optional): one list of packs per command, on top of `packs`. Each command then
+  gets a machine of its own ("workers": 1, at most 15 commands), which loads only its own packs:
+  a plan whose inputs do not fit on one machine (14 GB free) is split, for example by year
 - workers: commands run at the same time on one machine (default 4, use fewer for big memory)
 - commands: a script in research-lib and its arguments; it writes its results to $RL_OUT
 
-`shards` splits the commands over machines, `run` runs one shard. This code runs in a public
-repo, so it prints counts and states only: script names, arguments and everything the scripts
-print go to the private log files in the output folder.
+`shards` splits the commands over machines, `packs` names one shard's packs, `run` runs it. This
+code runs in a public repo, so it prints counts and states only: script names, arguments and
+everything the scripts print go to the private log files in the output folder.
 """
 
 from __future__ import annotations
@@ -33,12 +39,19 @@ from typing import Any
 MAX_SHARDS = 15
 PACKS = ("core", "grid", "ext", "rebuild", "delisted")
 _YEAR_PACK = re.compile(r"(bars30|minutes)-20[0-9]{2}")
+_RUN_PACK = re.compile(r"run-[a-z0-9][a-z0-9-]{0,60}-[0-9]{6,20}")
 _PLAN = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
 _SCRIPT = re.compile(r"[A-Za-z0-9_]+\.py")
 
 
 def known_pack(pack: Any) -> bool:
-    return isinstance(pack, str) and (pack in PACKS or _YEAR_PACK.fullmatch(pack) is not None)
+    if not isinstance(pack, str):
+        return False
+    return pack in PACKS or any(p.fullmatch(pack) for p in (_YEAR_PACK, _RUN_PACK))
+
+
+def known_packs(packs: Any) -> bool:
+    return isinstance(packs, list) and all(map(known_pack, packs))
 
 
 def load_plan(data_repo: Path, name: str) -> dict[str, Any]:
@@ -61,12 +74,27 @@ def load_plan(data_repo: Path, name: str) -> dict[str, Any]:
         if not _SCRIPT.fullmatch(command[0]) or not (lib / command[0]).is_file():
             raise ValueError(f"command {n}: no such script in research-lib")
     packs = plan.get("packs", ["core"])
-    if not isinstance(packs, list) or not all(map(known_pack, packs)):
+    if not known_packs(packs):
         raise ValueError("unknown input pack")
     workers = plan.get("workers", 4)
     if not isinstance(workers, int) or not 1 <= workers <= 8:
         raise ValueError("workers must be 1 to 8")
-    return {"commands": commands, "packs": packs, "workers": workers}
+    own = plan.get("command_packs", [[] for _ in commands])
+    if not isinstance(own, list) or len(own) != len(commands) or not all(map(known_packs, own)):
+        raise ValueError("command_packs must hold one list of known packs per command")
+    if "command_packs" in plan and (workers != 1 or len(commands) > MAX_SHARDS):
+        raise ValueError(f"command_packs needs workers 1 and at most {MAX_SHARDS} commands")
+    return {"commands": commands, "packs": packs, "workers": workers, "command_packs": own}
+
+
+def shard_packs(plan: dict[str, Any], shard: int, shards: int) -> list[str]:
+    """The packs one machine needs: the plan's and those of its own commands, each once."""
+    own = [
+        p
+        for n, _ in shard_commands(plan["commands"], shard, shards)
+        for p in plan["command_packs"][n]
+    ]
+    return list(dict.fromkeys([*plan["packs"], *own]))
 
 
 def shard_count(commands: int, workers: int) -> int:
@@ -116,7 +144,7 @@ def run_shard(data_repo: Path, plan: dict[str, Any], shard: int, shards: int, ou
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["shards", "run"])
+    parser.add_argument("action", choices=["shards", "packs", "run"])
     parser.add_argument("--plan", required=True)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--shard", type=int, default=0)
@@ -133,11 +161,13 @@ def main(argv: list[str] | None = None) -> int:
     shards = shard_count(len(plan["commands"]), plan["workers"])
     if args.action == "shards":
         print(f"shards={json.dumps(list(range(shards)))}")
-        print(f"packs={' '.join(plan['packs'])}")
         return 0
     if not 0 <= args.shard < shards:
         print("research run: no such shard")
         return 1
+    if args.action == "packs":
+        print(" ".join(shard_packs(plan, args.shard, shards)))
+        return 0
     return 1 if run_shard(args.data_dir, plan, args.shard, shards, args.out) else 0
 
 

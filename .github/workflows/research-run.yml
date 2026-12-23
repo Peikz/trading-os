@@ -26,7 +26,6 @@ jobs:
     timeout-minutes: 10
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
-      packs: ${{ steps.plan.outputs.packs }}
       data_sha: ${{ steps.sha.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
@@ -95,15 +94,41 @@ jobs:
       - name: Inputs
         env:
           GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
-          PACKS: ${{ needs.split.outputs.packs }}
+          SHARD: ${{ matrix.shard }}
         run: |
           mkdir -p "$RUNNER_TEMP/inputs"
-          for pack in $PACKS; do
+          packs=$(python3 scripts/research_run.py packs --plan "$PLAN" --data-dir data-repo --shard "$SHARD") \
+            || { echo "the packs of this machine could not be read"; exit 1; }
+          case " $packs " in *" delisted "*) delisted=yes ;; *) delisted=no ;; esac
+          # Every file of a folder against GitHub's own hash. $1 folder, $2 release, $3 what
+          check() {
+            gh release view "$2" -R "$DATA_REPO" --json assets \
+              -q '.assets[] | (.digest | ltrimstr("sha256:")) + "  " + .name' > "$RUNNER_TEMP/$2.sha256"
+            (cd "$1" && sha256sum --check --strict --quiet --ignore-missing "$RUNNER_TEMP/$2.sha256" >/dev/null 2>&1) \
+              || { echo "$3: hash check failed"; exit 1; }
+            echo "$3 checked $(ls "$1" | wc -l)"
+          }
+          if [ "$delisted" = yes ] && [[ "$packs" == *minutes-* ]]; then
+            # The mark is uploaded when nothing was left to fetch (trading_os/delisted_minutes.py).
+            gh release download intraday-minutes-delisted -R "$DATA_REPO" -p delisted_done.parquet -D "$RUNNER_TEMP/mark" 2>/dev/null \
+              || { echo "the delisted minute bars are not fetched to the end"; exit 1; }
+          fi
+          for pack in $packs; do
             case "$pack" in
               bars30-*)   # one year of 30-minute bars, the monthly files as they are
                 gh release download open-minutes -R "$DATA_REPO" -p "bars30_${pack#bars30-}-*.parquet" -D "$RUNNER_TEMP/inputs/bars30" ;;
               minutes-*)   # one year of the intraday study's minute bars, the files as they are
-                gh release download intraday-minutes -R "$DATA_REPO" -p "${pack#minutes-}-*.parquet" -D "$RUNNER_TEMP/inputs/minutes" ;;
+                gh release download intraday-minutes -R "$DATA_REPO" -p "${pack#minutes-}-*.parquet" -D "$RUNNER_TEMP/inputs/minutes"
+                if [ "$delisted" = yes ]; then
+                  gh release download intraday-minutes-delisted -R "$DATA_REPO" -p "delisted_${pack#minutes-}-*.parquet" -D "$RUNNER_TEMP/gone"
+                fi ;;
+              delisted)   # the daily bars of the delisted stocks, the files as they are
+                gh release download bars-alpaca-delisted -R "$DATA_REPO" -p "*.parquet" -D "$RUNNER_TEMP/inputs/delisted"
+                check "$RUNNER_TEMP/inputs/delisted" bars-alpaca-delisted "delisted daily bars" ;;
+              run-*)   # the results of an earlier research run
+                name="${pack#run-}"
+                mkdir -p "$RUNNER_TEMP/inputs/runs/${name%-*}"
+                gh release download research-runs -R "$DATA_REPO" -p "$name.tar.gz" -O - | tar -xz -C "$RUNNER_TEMP/inputs/runs/${name%-*}" ;;
               *)
                 gh release download research-inputs -R "$DATA_REPO" -p "$pack.tar" -O - | tar -x -C "$RUNNER_TEMP/inputs" ;;
             esac
@@ -125,6 +150,16 @@ jobs:
               || { echo "minute bars: hash check failed"; exit 1; }
             echo "minute bars checked $(ls | wc -l)"
           fi
+          if [ -d "$RUNNER_TEMP/gone" ]; then   # next to the held files: 2016-03_delisted_<run>.parquet
+            check "$RUNNER_TEMP/gone" intraday-minutes-delisted "delisted minute bars"
+            cd "$RUNNER_TEMP/gone"
+            for file in delisted_*.parquet; do
+              name="${file#delisted_}"
+              mv -n "$file" "$RUNNER_TEMP/inputs/minutes/${name%%_*}_delisted_${name#*_}"
+            done
+            [ -z "$(ls)" ] || { echo "a delisted minute file has a name that exists"; exit 1; }
+          fi
+          df -BG --output=avail "$RUNNER_TEMP" | tail -1 | sed 's/^ */free disk after the inputs: /'
         shell: bash
 
       - name: Run
