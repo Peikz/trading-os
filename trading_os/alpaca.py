@@ -112,10 +112,13 @@ class AlpacaClient:
         end: dt.datetime,
         max_pages: int = 1000,
         adjustment: str = "all",
+        asof: str | None = None,
     ) -> pd.DataFrame:
         """Bars for several symbols (all pages): ticker, ts (UTC), open, high, low, close,
         volume, trades, vwap. Split- and dividend-adjusted unless `adjustment` asks for another
-        of Alpaca's values: "raw" (as traded that day), "split" or "dividend"."""
+        of Alpaca's values: "raw" (as traded that day), "split" or "dividend". `asof`
+        (YYYY-MM-DD) says on which day the symbols name their companies: Alpaca then follows
+        that company, not today's holder of the ticker. "-" reads by ticker only."""
         symbols = list(symbols)
         params = {
             "symbols": ",".join(symbols),
@@ -126,6 +129,8 @@ class AlpacaClient:
             "adjustment": adjustment,
             "feed": self.feed,
         }
+        if asof is not None:
+            params["asof"] = asof
         rows = []
         for _ in range(max_pages):
             try:
@@ -141,11 +146,9 @@ class AlpacaClient:
                 if code == 400 and len(symbols) > 1 and "page_token" not in params:
                     # One unknown symbol rejects the batch: split it to find the rest.
                     half = len(symbols) // 2
+                    rest = (timeframe, start, end, max_pages, adjustment, asof)
                     return pd.concat(
-                        [
-                            self.bars(symbols[:half], timeframe, start, end, max_pages, adjustment),
-                            self.bars(symbols[half:], timeframe, start, end, max_pages, adjustment),
-                        ],
+                        [self.bars(symbols[:half], *rest), self.bars(symbols[half:], *rest)],
                         ignore_index=True,
                     )
                 if code == 400:
@@ -228,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ep-minutes", action="store_true", help="minute bars around EPs")
     parser.add_argument("--data-dir", type=Path, help="checkout of trading-os-data")
     parser.add_argument("--out", type=Path, help="folder for the monthly minute files")
+    parser.add_argument("--keys", type=Path, help="keys.parquet of the joined delisted stocks")
     parser.add_argument("--daily-years", help="FIRST-LAST, e.g. 2016-2024: daily bars per year")
     parser.add_argument("--raw-years", help="FIRST-LAST, e.g. 2016-2026: unadjusted bars per year")
     parser.add_argument("--raw-check", action="store_true", help="counts over the raw year files")
@@ -251,6 +255,9 @@ def _run(args, client: AlpacaClient) -> int:
     if args.check:
         return 0 if check(client) else 1
     if args.ep_minutes:
+        from trading_os.keyed_bars import with_keys
+
+        client, _ = with_keys(client, args.keys)
         files = sorted((args.data_dir / "data" / "bars").rglob("*.parquet"))
         sessions = sorted({dt.date.fromisoformat(f.stem[:10]) for f in files})
         ep_minutes(args.data_dir, client, args.out, sessions)

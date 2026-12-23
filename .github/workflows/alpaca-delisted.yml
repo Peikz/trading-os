@@ -1,0 +1,84 @@
+# Daily bars for the delisted stocks missing in the "bars-alpaca" release (Emil, 23 Dec 2026).
+# "count" (run this first) logs what Alpaca's inactive list holds per exchange value and where
+# Massive's delisted stocks are in it; it writes nothing. "fetch" gets the missing names, adjusted
+# and raw, each cut at its delisting day, into a NEW release of the private data repo. It never
+# touches bars-alpaca or bars-alpaca-raw and stops when the target release already exists.
+# Manual runs only. This repo is public: counts only.
+
+name: Alpaca delisted stocks
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "count = counts only, writes nothing; fetch = the bars into a new release"
+        type: choice
+        options: [count, fetch]
+        default: count
+      release:
+        description: "New release for fetch (must not exist yet)"
+        default: bars-alpaca-delisted
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alpaca-raw   # shares the request rate of the Alpaca key with the raw-bars job
+  cancel-in-progress: false
+
+jobs:
+  delisted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      REPO: ${{ github.repository_owner }}/trading-os-data
+      RELEASE: ${{ inputs.release }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check out data repo (ticker list only)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/trading-os-data
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: data-repo
+          sparse-checkout: data/ep_enrich/tickers.parquet
+          sparse-checkout-cone-mode: false
+
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --no-dev
+
+      - name: Bars we hold
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          mkdir -p bars raw
+          if [ "$MODE" = "fetch" ]; then
+            names=$(gh release list -R "$REPO" -L 200 --json tagName -q '.[].tagName')
+            if echo "$names" | grep -Fxq -- "$RELEASE"; then
+              echo "the release exists: nothing is overwritten, pick a new name"; exit 1
+            fi
+            gh release download bars-alpaca-raw -R "$REPO" -D raw -p 'raw_*.parquet'
+          fi
+          gh release download bars-alpaca -R "$REPO" -D bars -p '20*.parquet'
+          echo "year files: $(ls bars | wc -l) adjusted, $(ls raw | wc -l) raw"
+
+      - name: Count or fetch
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+        run: >
+          uv run --frozen --no-dev python -m trading_os.delisted "$MODE"
+          --tickers data-repo/data/ep_enrich/tickers.parquet --bars bars --raw-dir raw --out out
+
+      - name: Upload to the new release
+        if: ${{ inputs.mode == 'fetch' }}
+        env:
+          GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          gh release create "$RELEASE" -R "$REPO" --title "Daily bars, missing delisted stocks (Alpaca)" --notes "Adjusted and raw daily bars of delisted stocks that bars-alpaca lacks, cut at the delisting day (trading_os/delisted.py). Key on series_id, not on ticker." >/dev/null
+          gh release upload "$RELEASE" out/*.parquet -R "$REPO"
+          echo "uploaded: $(ls out/*.parquet | wc -l) files"
