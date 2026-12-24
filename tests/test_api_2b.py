@@ -428,3 +428,19 @@ def test_quarters_newest_first_with_the_growth_on_a_year(tmp_path, monkeypatch):
     assert out["rows"][1]["eps_growth"] is None  # a loss a year before: no percentage
     assert out["rows"][1]["sales_growth"] == 25.0
     assert stock_facts.quarters(tmp_path, B)["rows"] == []
+
+
+def test_drawings_are_saved_changed_and_deleted(data, client):  # noqa: F811
+    at = f"/api/chart/{A}/drawings"
+    body = {"tool": "hray", "points": [{"time": "2026-06-01", "price": 10.5}], "colour": "#4c8dff"}
+    assert client.put(f"{at}/00000000aa", json=body).json() == {"mark_id": "00000000aa"}
+    [d] = client.get(at).json()
+    assert d == {"id": "00000000aa", "extend": False, "label": "", **body}
+    chart = client.get(f"/api/chart/{A}").json()
+    assert chart["marks"] == [] and chart["trend"] == []  # a shape is not a line
+    assert client.get(f"/api/chart/{A}/saved").json()[0]["text"] == (
+        "Horizontal ray 2026-06-01 10.50"
+    )
+    assert client.put(f"{at}/00000000aa", json={**body, "points": []}).status_code == 400
+    assert client.delete(f"/api/chart/{A}/marks/00000000aa").status_code == 200
+    assert client.get(at).json() == []

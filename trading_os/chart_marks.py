@@ -1,11 +1,18 @@
 """Your saved chart drawings (Emil, 20 Oct 2026): trend lines and anchored-VWAP anchors per
 ticker, kept in the private data repo (data/chart_marks/) as an append-only event log: every
-add and remove is a new row; a mark is current while its latest event is an add.
+add and remove is a new row; a mark is current while its latest event is an add, and looks as
+that event says (a drawing that was changed is added again under its own id).
+
+The Chart's other drawing tools (24 Dec 2026) are marks of kind "shape": the tool's name and its
+points as JSON. A trend line stays a mark of kind "line", so everything that reads lines works.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
+import json
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -26,7 +33,24 @@ COLUMNS = [
     "extend",
     "anchor",
     "saved_ts",
+    "tool",
+    "points",
+    "colour",
 ]
+
+# The drawing tools: name -> (what it is called in a list, how many points it has)
+TOOLS: dict[str, tuple[str, int]] = {
+    "line": ("Line", 2),
+    "ray": ("Ray", 2),
+    "hline": ("Horizontal line", 1),
+    "hray": ("Horizontal ray", 1),
+    "vline": ("Vertical line", 1),
+    "channel": ("Parallel channel", 3),
+    "rect": ("Rectangle", 2),
+    "fib": ("Fib retracement", 2),
+    "position": ("Position", 3),  # entry, stop, target
+}
+NEED_TWO_DAYS = ("line", "ray", "channel", "fib")
 
 
 def folder(data_dir: Path) -> Path:
@@ -92,17 +116,98 @@ def remove(data_dir, mark_id: str) -> None:
     _write(data_dir, {"mark_id": mark_id, "action": "remove", "saved_ts": unique_stamp()})
 
 
-def current(data_dir, ticker: str) -> pd.DataFrame:
-    """The ticker's marks whose latest event is an add."""
+def _events(data_dir) -> pd.DataFrame:
     files = sorted(folder(data_dir).glob("*.parquet"))
     if not files:
         return pd.DataFrame(columns=COLUMNS)
-    events = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+    return pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+
+
+def current(data_dir, ticker: str) -> pd.DataFrame:
+    """The ticker's marks whose latest event is an add."""
+    events = _events(data_dir)
     latest = events.sort_values("saved_ts").drop_duplicates("mark_id", keep="last")
-    adds = events[events["action"] == "add"].drop_duplicates("mark_id")
-    alive = set(latest.loc[latest["action"] == "add", "mark_id"])
-    out = adds[adds["mark_id"].isin(alive) & (adds["ticker"] == normalize_ticker(ticker))]
-    return out.reset_index(drop=True)
+    out = latest[(latest["action"] == "add") & (latest["ticker"] == normalize_ticker(ticker))]
+    return out.reindex(columns=COLUMNS).reset_index(drop=True)
+
+
+def save_drawing(
+    data_dir,
+    ticker: str,
+    mark_id: str,
+    tool: str,
+    points: list[tuple[dt.date, float]],
+    colour: str | None = None,
+    extend: bool = False,
+    label: str = "",
+) -> None:
+    """Save a drawing under `mark_id` (10 hex digits, made by the chart): a new one, a changed
+    one, or one brought back after a delete. ValueError when it is not a whole drawing or the id
+    is another stock's."""
+    if tool not in TOOLS:
+        raise ValueError("Not a drawing tool.")
+    if not re.fullmatch(r"[0-9a-f]{10}", mark_id):
+        raise ValueError("Not a drawing's id.")
+    if len(points) != TOOLS[tool][1]:
+        raise ValueError(f"A {TOOLS[tool][0].lower()} has {TOOLS[tool][1]} point(s).")
+    if not all(0 < float(price) < float("inf") for _, price in points):
+        raise ValueError("A drawing needs prices above 0.")
+    if tool in NEED_TWO_DAYS and points[0][0] == points[1][0]:
+        raise ValueError(f"A {TOOLS[tool][0].lower()} needs two different days.")
+    if colour is not None and not re.fullmatch(r"#[0-9a-f]{6}", colour):
+        raise ValueError("Not a colour.")
+    ticker = normalize_ticker(ticker)
+    events = _events(data_dir)
+    owner = events.loc[events["mark_id"] == mark_id, "ticker"].dropna()
+    if len(owner) and set(owner) != {ticker}:
+        raise ValueError("That drawing is on another stock.")
+    row = {
+        "mark_id": mark_id,
+        "action": "add",
+        "ticker": ticker,
+        "label": label,
+        "extend": bool(extend),
+        "colour": colour,
+        "saved_ts": unique_stamp(),
+    }
+    if tool == "line":
+        (x0, y0), (x1, y1) = points
+        row |= {"kind": "line", "x0": x0, "y0": float(y0), "x1": x1, "y1": float(y1)}
+    else:
+        row |= {
+            "kind": "shape",
+            "tool": tool,
+            "points": json.dumps([[f"{day}", float(price)] for day, price in points]),
+        }
+    _write(data_dir, row)
+
+
+def _text(x) -> str:
+    return x if isinstance(x, str) else ""
+
+
+def drawings(data_dir, ticker: str) -> list[dict]:
+    """The stock's drawings (lines and shapes, not AVWAP anchors) as the Chart draws them."""
+    out = []
+    for m in current(data_dir, ticker).to_dict("records"):
+        if m["kind"] == "line":
+            tool = "line"
+            points = [[f"{m['x0']}", float(m["y0"])], [f"{m['x1']}", float(m["y1"])]]
+        elif m["kind"] == "shape" and m["tool"] in TOOLS:
+            tool, points = m["tool"], json.loads(m["points"])
+        else:
+            continue
+        out.append(
+            {
+                "id": str(m["mark_id"]),
+                "tool": tool,
+                "points": [{"time": day, "price": price} for day, price in points],
+                "colour": _text(m["colour"]) or None,
+                "extend": bool(m["extend"] == 1),
+                "label": _text(m["label"]),
+            }
+        )
+    return out
 
 
 def _same(a: dict, b: dict, tol: float = 1e-4) -> bool:
@@ -178,6 +283,12 @@ def describe(mark) -> str:
     anchor's day, then its name."""
     if mark["kind"] == "anchor":
         text = f"AVWAP from {mark['anchor']}"
+    elif mark["kind"] == "shape":
+        points = json.loads(mark["points"])
+        prices = "" if mark["tool"] == "vline" else " → ".join(f"{p:.2f}" for _, p in points[:2])
+        days = "" if mark["tool"] == "hline" else points[0][0]
+        name = TOOLS[mark["tool"]][0]
+        return " ".join(x for x in (name, days, prices) if x)
     elif is_level(mark):
         text = f"Level {float(mark['y0']):.2f}"
     else:

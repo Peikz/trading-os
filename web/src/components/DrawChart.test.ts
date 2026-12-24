@@ -1,4 +1,5 @@
-import { dayOf, toSegment } from "./DrawChart";
+import { toSegment } from "../drawings/model";
+import { dayOf } from "./DrawChart";
 
 describe("DrawChart helpers", () => {
   it("turns chart times into days and measures the distance to a line", () => {

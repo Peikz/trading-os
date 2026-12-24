@@ -1,5 +1,6 @@
 // The API's shapes (api/main.py) and a small fetch helper. Every number is computed by the
 // Python package; the browser only shows it.
+import type { Drawing } from "./drawings/model";
 import { manualRunsOn } from "./shell/prefs";
 
 export type Value = string | number | boolean | null;
@@ -1138,8 +1139,9 @@ export const api = {
   },
   addLine: (ticker: string, body: { x0: string; y0: number; x1: string; y1: number; label?: string; extend: boolean }) =>
     post<{ mark_id: string }>(`/api/chart/${enc(ticker)}/lines`, body),
-  moveLine: (ticker: string, id: string, body: { x0: string; y0: number; x1: string; y1: number; extend: boolean }) =>
-    post<{ mark_id: string }>(`/api/chart/${enc(ticker)}/lines/${enc(id)}`, body, "PUT"),
+  drawings: (ticker: string) => request<Drawing[]>(`/api/chart/${enc(ticker)}/drawings`),
+  saveDrawing: (ticker: string, { id, ...body }: Drawing) =>
+    post<{ mark_id: string }>(`/api/chart/${enc(ticker)}/drawings/${enc(id)}`, body, "PUT"),
   addAnchor: (ticker: string, day: string, label: string) =>
     post<{ mark_id: string }>(`/api/chart/${enc(ticker)}/anchors`, { day, label }),
   removeMark: (ticker: string, id: string) =>

@@ -7,6 +7,7 @@ import { GradeBadge } from "../../components/Card";
 import { FormulaMenu } from "../../components/FormulaMenu";
 import { type Tool } from "../../components/DrawChart";
 import { LAST_FORMULA_KEY, MAX_PANES, readPref } from "../../shell/prefs";
+import { DRAW_TOOLS } from "../../drawings/model";
 import { nameOf, useNames } from "../../shell/symbols";
 import { Icon } from "../../ui/Icon";
 import { Segmented, usePopover } from "../../ui/kit";
@@ -16,10 +17,8 @@ export const LINES = ["MA10", "MA20", "MA50", "MA200", "EMA9", "EMA21"];
 const SPANS = ["3M", "6M", "1Y", "2Y", "All"];
 const FRAMES = [["Daily", "D"], ["Weekly", "W"], ["Monthly", "M"]] as const;
 const TOOLS: [Tool, string, string][] = [
-  ["none", "pan", "Pan and zoom"],
-  ["draw", "draw", "Draw a trend line (two clicks)"],
-  ["move", "move", "Move a line's end (drag)"],
-  ["erase", "erase", "Delete the line you click"],
+  ["none", "pan", "Pan, and select a drawing"],
+  ...DRAW_TOOLS.map(([id, name]): [Tool, string, string] => [id, id, name]),
   ["comment", "comment", "Write a comment (click a bar)"],
 ];
 
@@ -62,6 +61,9 @@ export interface BarProps {
   onStock: () => void;
   second: boolean;
   onSecond: () => void;
+  /** TradingView's chart is shown in the place of ours. */
+  tv: boolean;
+  onTv: () => void;
 }
 
 /** `id` added to the panes, or taken away when it is there; never more than fit. */
@@ -214,6 +216,22 @@ export function ShowChips({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
   );
 }
 
+/** Swap our chart for TradingView's and back. */
+function TvButton({ tv, onTv }: Pick<BarProps, "tv" | "onTv">) {
+  return (
+    <button
+      type="button"
+      className="chip-toggle"
+      aria-label="TradingView chart"
+      aria-pressed={tv}
+      title={tv ? "Back to our chart, with your levels, trades and comments" : "Show TradingView's own chart here (without your levels, trades and comments)"}
+      onClick={onTv}
+    >
+      TV
+    </button>
+  );
+}
+
 export function Frames({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
   return (
     <Segmented
@@ -273,10 +291,15 @@ export function SymbolBar(p: BarProps) {
       </span>
       <span className="bar-controls">
         <Frames q={p.q} setQ={p.setQ} />
-        <Indicators q={p.q} setQ={p.setQ} />
-        <Lines data={p.data} q={p.q} setQ={p.setQ} />
-        <Formula data={p.data} q={p.q} setQ={p.setQ} />
-        <ShowChips q={p.q} setQ={p.setQ} />
+        {!p.tv && (
+          <>
+            <Indicators q={p.q} setQ={p.setQ} />
+            <Lines data={p.data} q={p.q} setQ={p.setQ} />
+            <Formula data={p.data} q={p.q} setQ={p.setQ} />
+            <ShowChips q={p.q} setQ={p.setQ} />
+          </>
+        )}
+        <TvButton tv={p.tv} onTv={p.onTv} />
       </span>
       <span className="grow" />
       <span className="position muted num" aria-live="polite" title={p.position}>
@@ -330,30 +353,52 @@ export function PhoneHeader(p: BarProps) {
   );
 }
 
+export interface RailProps {
+  tool: Tool;
+  onTool: (t: Tool) => void;
+  enabled: boolean;
+  magnet: boolean;
+  onMagnet: () => void;
+  /** null: nothing to undo on this stock. */
+  onUndo: (() => void) | null;
+}
+
 /** Drawing tools: the vertical rail on a desktop, a row under the chart on a phone. */
-export function ToolRail({ tool, onTool, enabled }: { tool: Tool; onTool: (t: Tool) => void; enabled: boolean }) {
+export function ToolRail({ tool, onTool, enabled, magnet, onMagnet, onUndo }: RailProps) {
   if (!enabled) return <div className="ws-rail" />;
+  const magnetTitle = "Magnet: points snap to a bar's open, high, low or close";
   return (
     <div className="ws-rail seg" role="group" aria-label="Tools">
       {TOOLS.map(([id, icon, title]) => (
-        <button key={id} title={title} aria-label={title} aria-pressed={tool === id} className={tool === id ? "on" : ""} onClick={() => onTool(id)}>
+        <button key={id} title={title} aria-label={title} aria-pressed={tool === id} className={tool === id ? "on" : ""} onClick={() => onTool(tool === id ? "none" : id)}>
           <Icon name={icon} size={18} />
         </button>
       ))}
+      <hr />
+      <button title={magnetTitle} aria-label={magnetTitle} aria-pressed={magnet} className={magnet ? "on" : ""} onClick={onMagnet}>
+        <Icon name="magnet" size={18} />
+      </button>
+      <button title="Undo the last change (Ctrl+Z)" aria-label="Undo the last change" disabled={!onUndo} onClick={() => onUndo?.()}>
+        <Icon name="undo" size={18} />
+      </button>
     </div>
   );
 }
 
-export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data"> & { tool: Tool; onTool: (t: Tool) => void; enabled: boolean }) {
+export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv"> & { rail: RailProps }) {
   return (
     <div className="ws-tools-row">
+      {p.rail.enabled && <ToolRail {...p.rail} />}
       <Frames q={p.q} setQ={p.setQ} />
-      <Indicators q={p.q} setQ={p.setQ} />
-      <Lines data={p.data} q={p.q} setQ={p.setQ} />
-      <Formula data={p.data} q={p.q} setQ={p.setQ} />
-      <ShowChips q={p.q} setQ={p.setQ} />
-      <span className="grow" />
-      <ToolRail tool={p.tool} onTool={p.onTool} enabled={p.enabled} />
+      {!p.tv && (
+        <>
+          <Indicators q={p.q} setQ={p.setQ} />
+          <Lines data={p.data} q={p.q} setQ={p.setQ} />
+          <Formula data={p.data} q={p.q} setQ={p.setQ} />
+          <ShowChips q={p.q} setQ={p.setQ} />
+        </>
+      )}
+      <TvButton tv={p.tv} onTv={p.onTv} />
     </div>
   );
 }

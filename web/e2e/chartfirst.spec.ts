@@ -130,3 +130,22 @@ test.describe("on a phone", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   });
 });
+
+test("TV swaps in TradingView's chart and back; nothing is asked of TradingView before that", async ({ page }) => {
+  const asked: string[] = [];
+  await page.route("https://www.tradingview-widget.com/**", (r) => {
+    asked.push(r.request().url());
+    return r.fulfill({ contentType: "text/html", body: "<p>widget</p>" });
+  });
+  await open(page, `chart?s=${T}`);
+  const tv = page.getByRole("button", { name: "TradingView chart" });
+  expect(asked).toHaveLength(0);
+  await tv.click();
+  await expect(page.frameLocator('iframe[title="TradingView chart"]').getByText("widget")).toBeVisible();
+  const frame = (await page.getByTitle("TradingView chart", { exact: true }).boundingBox())!;
+  expect(frame.height).toBeGreaterThan(400);
+  expect(asked).toHaveLength(1);
+  await tv.click();
+  await expect(page.getByLabel("Chart", { exact: true })).toBeVisible();
+  await expect(page.locator(".tv-frame")).toHaveCount(0);
+});

@@ -76,6 +76,9 @@ export const CHART_FORMULA_KEY = "chart-formula";
 export const CHART_PANES_KEY = "chart-panes";
 export const CHART_SECOND_KEY = "chart-second";
 export const CHART_SIDES_KEY = "chart-sides";
+/** The colour the next drawing gets, and whether points snap to a bar's open, high, low or close. */
+export const DRAW_COLOUR_KEY = "draw-colour";
+export const DRAW_MAGNET_KEY = "draw-magnet";
 export const MAX_PANES = 3; // as in trading_os/chart_view.py
 
 export const LAST_FORMULA_KEY = "last-formula";

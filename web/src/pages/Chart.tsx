@@ -100,29 +100,6 @@ export function TypeIn({
               Save anchor
             </button>
           </div>
-          {data.marks.length > 0 && (
-            <>
-              <b>Saved for this stock</b>
-              <ul>
-                {data.marks.map((m) => (
-                  <li key={String(m.mark_id)}>
-                    {m.kind === "line"
-                      ? `Line ${m.x0} ${Number(m.y0).toFixed(2)} → ${m.x1} ${Number(m.y1).toFixed(2)}`
-                      : `AVWAP from ${m.anchor}`}
-                    {m.label ? ` · ${m.label}` : ""}{" "}
-                    <button
-                      className="link"
-                      onClick={() =>
-                        api.removeMark(ticker, String(m.mark_id)).then(() => onSaved(), fail)
-                      }
-                    >
-                      Remove
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
         </div>
       )}
     </section>

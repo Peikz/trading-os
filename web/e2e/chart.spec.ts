@@ -1,4 +1,4 @@
-// The Chart workspace: draw a trend line with two clicks and erase it, daily / weekly / monthly
+// The Chart workspace (its drawing tools: drawings.spec.ts): daily / weekly / monthly
 // bars, the list panel (picker, sorting, stepping with the arrow keys and J/K, the address
 // following), the stock panel's tabs, an anchored VWAP and a stock note, search on "/" and on
 // typed letters; and the phone layout (bottom tabs, the list as a sheet, no sideways scroll).
@@ -6,13 +6,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, open, test, TICKERS } from "./fixtures";
 
 const T = TICKERS[0];
-type Mark = { mark_id: string; kind: string };
 type ListRow = { ticker: string; grade: string; chg_pct: number | null };
-
-async function lines(request: APIRequestContext): Promise<Mark[]> {
-  const out = (await (await request.get(`/api/chart/${T}`)).json()) as { marks: Mark[] };
-  return out.marks.filter((m) => m.kind === "line");
-}
 
 async function hitsList(request: APIRequestContext): Promise<ListRow[]> {
   return ((await (await request.get("/api/chart-lists/hits")).json()) as { rows: ListRow[] }).rows;
@@ -27,33 +21,6 @@ async function chartBox(page: Page) {
 }
 
 const symbol = (page: Page) => page.locator(".ws-bar .ticker, .ws-phone-head .ticker");
-
-test("a trend line drawn with two clicks is saved, then erased by a click on it", async ({ page, request }) => {
-  const before = (await lines(request)).length;
-  await open(page, `chart?s=${T}`);
-  await expect(symbol(page)).toHaveText(T);
-  const b = await chartBox(page);
-  // Two points inside the candles' price range, so the saved line does not rescale the chart
-  const a = { x: b.x + b.width * 0.45, y: b.y + b.height * 0.42 };
-  const z = { x: b.x + b.width * 0.7, y: b.y + b.height * 0.5 };
-  await page.getByRole("button", { name: "Draw a trend line (two clicks)" }).click();
-  await page.mouse.click(a.x, a.y);
-  await expect(page.getByText(/click the second/)).toBeVisible();
-  const saved = page.waitForResponse((r) => r.url().endsWith(`/api/chart/${T}/lines`) && r.request().method() === "POST");
-  const redrawn = page.waitForResponse((r) => r.url().includes(`/api/chart/${T}?`) && r.request().method() === "GET");
-  await page.mouse.click(z.x, z.y);
-  expect((await saved).status()).toBe(200);
-  await redrawn; // the chart reloads with the new line
-  await expect(page.locator("p.flash")).toHaveText("Line saved.");
-  await expect.poll(async () => (await lines(request)).length).toBe(before + 1);
-
-  await page.getByRole("button", { name: "Delete the line you click" }).click();
-  const gone = page.waitForResponse((r) => r.url().includes(`/api/chart/${T}/marks/`) && r.request().method() === "DELETE");
-  await page.mouse.click((a.x + z.x) / 2, (a.y + z.y) / 2);
-  expect((await gone).status()).toBe(200);
-  await expect(page.locator("p.flash")).toHaveText("Line deleted.");
-  await expect.poll(async () => (await lines(request)).length).toBe(before);
-});
 
 test("daily, weekly and monthly bars", async ({ page }) => {
   await open(page, `chart?s=${T}`);
@@ -75,7 +42,7 @@ test("daily, weekly and monthly bars", async ({ page }) => {
   expect(counts.Monthly).toBeGreaterThanOrEqual(24);
   expect(counts.Monthly).toBeLessThanOrEqual(26);
   // The drawing tools are for the daily bars only
-  await expect(page.getByRole("group", { name: "Tools" }).getByRole("button")).toHaveCount(5);
+  await expect(page.getByRole("group", { name: "Tools" }).getByRole("button")).toHaveCount(14);
   await bars.getByRole("button", { name: "W", exact: true }).click();
   await expect(page.getByRole("group", { name: "Tools" })).toHaveCount(0);
 });

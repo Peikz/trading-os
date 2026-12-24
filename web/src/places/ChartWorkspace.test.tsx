@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getActive, syncFromRoute } from "../shell/active";
+import type { DrawingProps } from "../drawings/DrawingLayer";
 import { mockApi } from "../test/mockApi";
 import { barOf } from "./chart/Comments";
 import { ChartWorkspace } from "./ChartWorkspace";
@@ -7,10 +8,11 @@ import { ChartWorkspace } from "./ChartWorkspace";
 // Synthetic tickers, built from letters so no real symbol appears here.
 const [A, B, C] = ["W", "X", "Y"].map((x) => [x, "Z", "Q", x].join(""));
 
-let drawn: { tool: string; onDraw?: (a: unknown, b: unknown, e: boolean) => void } = { tool: "" };
+type Drawn = { tool: string; drawing?: DrawingProps };
+let drawn: Drawn = { tool: "" };
 vi.mock("../components/DrawChart", async (orig) => ({
   ...(await orig<typeof import("../components/DrawChart")>()),
-  DrawChart: (p: { tool: string; data: { ticker: string; candles: unknown[] }; onDraw?: (a: unknown, b: unknown, e: boolean) => void }) => {
+  DrawChart: (p: Drawn & { data: { ticker: string; candles: unknown[] } }) => {
     drawn = p;
     return <div data-testid="chart">{p.data.ticker} · {p.data.candles.length} bars · {p.tool}</div>;
   },
@@ -57,6 +59,11 @@ function routes() {
     "GET /api/sparks": { [A]: [{ time: "d1", open: 1, high: 1, low: 1, close: 1 }, { time: "d2", open: 1, high: 1, low: 1, close: 2 }] },
     "GET /api/chart/": (url: string) => chart(decodeURIComponent(url.split("?")[0].split("/")[3])),
     "POST /api/chart/": { mark_id: "m2" },
+    "PUT /api/chart/": { mark_id: "m2" },
+    "DELETE /api/chart/": { removed: "m2" },
+    [`GET /api/chart/${A}/drawings`]: [],
+    [`GET /api/chart/${B}/drawings`]: [],
+    [`GET /api/chart/${C}/drawings`]: [],
     "GET /api/watchlists/Flag%20green": { name: "Flag green", label: null, columns: [], rows: [], tv_list: "" },
     "GET /api/positions": { source: null, totals: {}, cards: [] },
     "GET /api/today": { scope: "all", rows: [], hidden_c: 0, total: 0, next_scan: null },
@@ -104,6 +111,24 @@ describe("ChartWorkspace", () => {
     expect(screen.queryByText(/Pick a stock from the list/)).not.toBeInTheDocument();
     expect(await screen.findByTestId("chart")).toBeInTheDocument();
     expect(screen.queryByText("Loading the list…")).not.toBeInTheDocument();
+  });
+
+  it("shows TradingView's chart only when asked, on the stock you are on, and ours again after", async () => {
+    routes();
+    render(<ChartWorkspace params={new URLSearchParams()} />);
+    await screen.findByTestId("chart");
+    expect(screen.queryByTitle("TradingView chart")).not.toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "TradingView chart" });
+    fireEvent.click(button);
+    const settings = () => JSON.parse(decodeURIComponent(new URL((screen.getByTitle("TradingView chart") as HTMLIFrameElement).src).hash.slice(1)));
+    expect(settings()).toMatchObject({ symbol: "X", interval: "D" });
+    expect(screen.queryByTestId("chart")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Formula" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "W" }));
+    await waitFor(() => expect(settings().interval).toBe("W"));
+    fireEvent.click(button);
+    expect(await screen.findByTestId("chart")).toBeInTheDocument();
+    expect(screen.queryByTitle("TradingView chart")).not.toBeInTheDocument();
   });
 
   it("asks for the search when the ticker is pressed", async () => {
@@ -157,12 +182,29 @@ describe("ChartWorkspace", () => {
     const calls = routes();
     render(<ChartWorkspace params={new URLSearchParams({ s: A, list: "hits" })} />);
     await screen.findByTestId("chart");
-    fireEvent.click(screen.getByRole("button", { name: "Draw a trend line (two clicks)" }));
-    expect(screen.getByTestId("chart")).toHaveTextContent("draw");
-    drawn.onDraw?.({ time: "2026-05-29", price: 1 }, { time: "2026-06-01", price: 2 }, true);
-    await waitFor(() => expect(calls.some((c) => c.url === `/api/chart/${A}/lines`)).toBe(true));
-    expect(calls.find((c) => c.url === `/api/chart/${A}/lines`)!.body).toEqual({ x0: "2026-05-29", y0: 1, x1: "2026-06-01", y1: 2, extend: true });
-    expect(await screen.findByRole("status")).toHaveTextContent("Line saved.");
+    fireEvent.click(screen.getByRole("button", { name: "Trend line" }));
+    expect(screen.getByTestId("chart")).toHaveTextContent("line");
+    await waitFor(() => expect(drawn.drawing?.onSave).toBeDefined());
+    const line = {
+      id: "00000000aa", tool: "line" as const, colour: "#4c8dff", extend: false, label: "",
+      points: [{ time: "2026-05-29", price: 1 }, { time: "2026-06-01", price: 2 }],
+    };
+    const { id, ...body } = line;
+    const at = `/api/chart/${A}/drawings/${id}`;
+    const charts = () => calls.filter((c) => c.url.startsWith(`/api/chart/${A}?`)).length;
+    const before = charts();
+    act(() => drawn.drawing!.onSave!(line));
+    expect(drawn.drawing!.drawings).toEqual([line]); // shown at once
+    await waitFor(() => expect(calls.find((c) => c.url === at)?.body).toEqual(body));
+    act(() => drawn.drawing!.onDelete!(line));
+    expect(drawn.drawing!.drawings).toEqual([]);
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true }); // the delete
+    expect(drawn.drawing!.drawings).toEqual([line]);
+    fireEvent.click(screen.getByRole("button", { name: "Undo the last change" })); // the line itself
+    expect(drawn.drawing!.drawings).toEqual([]);
+    expect(screen.getByRole("button", { name: "Undo the last change" })).toBeDisabled();
+    await waitFor(() => expect(calls.filter((c) => c.method !== "GET").map((c) => c.method)).toEqual(["PUT", "DELETE", "PUT", "DELETE"]));
+    expect(charts()).toBe(before); // the chart itself is not loaded again, so the zoom stays
 
     fireEvent.click(screen.getByRole("button", { name: /Indicators/ }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Indicators" })).getByLabelText("MA200"));
