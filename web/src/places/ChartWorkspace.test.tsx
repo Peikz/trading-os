@@ -106,6 +106,24 @@ describe("ChartWorkspace", () => {
     expect(screen.queryByText("Loading the list…")).not.toBeInTheDocument();
   });
 
+  it("shows TradingView's chart only when asked, on the stock you are on, and ours again after", async () => {
+    routes();
+    render(<ChartWorkspace params={new URLSearchParams()} />);
+    await screen.findByTestId("chart");
+    expect(screen.queryByTitle("TradingView chart")).not.toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "TradingView chart" });
+    fireEvent.click(button);
+    const settings = () => JSON.parse(decodeURIComponent(new URL((screen.getByTitle("TradingView chart") as HTMLIFrameElement).src).hash.slice(1)));
+    expect(settings()).toMatchObject({ symbol: "X", interval: "D" });
+    expect(screen.queryByTestId("chart")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Formula" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "W" }));
+    await waitFor(() => expect(settings().interval).toBe("W"));
+    fireEvent.click(button);
+    expect(await screen.findByTestId("chart")).toBeInTheDocument();
+    expect(screen.queryByTitle("TradingView chart")).not.toBeInTheDocument();
+  });
+
   it("asks for the search when the ticker is pressed", async () => {
     routes();
     const asked = vi.fn();

@@ -19,6 +19,7 @@ import { CommentBox, type OpenComment, useComments } from "./chart/Comments";
 import { type SortKey, sortRows, useChartList, useChartLists, useListView } from "./chart/lists";
 import { type Frame, SecondChart } from "./chart/SecondChart";
 import { PhoneHeader, SymbolBar, ToolRail, ToolsRow } from "./chart/SymbolBar";
+import { TradingViewChart, tvSymbol } from "./chart/TradingViewChart";
 import { ColumnsMenu, ListFilter, ListPicker, PhoneList, Sheet, WatchTable } from "./chart/WatchPanel";
 import { GREEN } from "./today/WatchNote";
 
@@ -157,6 +158,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   const [data, setData] = useState<ChartData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("none");
+  const [tv, setTv] = useState(false); // TradingView's chart instead of ours; ours again on the next visit
   const [flash, setFlash] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const [sides, setSides] = usePref(CHART_SIDES_KEY, { list: true, stock: true });
@@ -257,15 +259,22 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
     onStock: () => setSides({ list: sideOpen, stock: !bottomOpen }),
     second: second.on,
     onSecond: () => setSecond({ ...second, on: !second.on }),
+    tv,
+    onTv: () => {
+      setTv(!tv);
+      setTool("none");
+      setWriting(null);
+    },
   };
-  const toolsOn = daily && fresh;
+  const toolsOn = daily && fresh && !tv;
 
   const chart = (
     <div className={`ws-chart${fresh ? "" : " stale"}`}>
-      {error && <p className="error ws-note">{error}</p>}
+      {tv && symbol && (fresh || error) && <TradingViewChart symbol={tvSymbol(fresh ? data.tradingview : undefined, symbol)} q={q} />}
+      {error && !tv && <p className="error ws-note">{error}</p>}
       {listError && <p className="error ws-note">{listError}</p>}
       {!symbol && !error && <p className="muted ws-empty">{loadingList ? "Loading the list…" : "Pick a stock from the list, or press / to search."}</p>}
-      {data && data.candles.length > 0 && (
+      {!tv && data && data.candles.length > 0 && (
         <DrawChart
           data={data}
           height="fill"
@@ -300,7 +309,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
           }
         />
       )}
-      {data && fresh && data.candles.length === 0 && <p className="muted ws-empty">No daily bars for {symbol} in the data repo yet.</p>}
+      {!tv && data && fresh && data.candles.length === 0 && <p className="muted ws-empty">No daily bars for {symbol} in the data repo yet.</p>}
       {flash && (
         <p className="flash" role="status">
           {flash}
@@ -328,7 +337,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
         <h1 className="sr-only">Chart</h1>
         <PhoneHeader {...bar} />
         {chart}
-        <ToolsRow q={q} setQ={setQ} data={data} tool={tool} onTool={setTool} enabled={toolsOn} />
+        <ToolsRow q={q} setQ={setQ} data={data} tool={tool} onTool={setTool} enabled={toolsOn} tv={tv} onTv={bar.onTv} />
         {bottom}
         <Sheet title={position}>
           <div className="sheet-picker">

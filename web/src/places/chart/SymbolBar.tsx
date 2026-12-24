@@ -62,6 +62,9 @@ export interface BarProps {
   onStock: () => void;
   second: boolean;
   onSecond: () => void;
+  /** TradingView's chart is shown in the place of ours. */
+  tv: boolean;
+  onTv: () => void;
 }
 
 /** `id` added to the panes, or taken away when it is there; never more than fit. */
@@ -214,6 +217,22 @@ export function ShowChips({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
   );
 }
 
+/** Swap our chart for TradingView's and back. */
+function TvButton({ tv, onTv }: Pick<BarProps, "tv" | "onTv">) {
+  return (
+    <button
+      type="button"
+      className="chip-toggle"
+      aria-label="TradingView chart"
+      aria-pressed={tv}
+      title={tv ? "Back to our chart, with your levels, trades and comments" : "Show TradingView's own chart here (without your levels, trades and comments)"}
+      onClick={onTv}
+    >
+      TV
+    </button>
+  );
+}
+
 export function Frames({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
   return (
     <Segmented
@@ -273,10 +292,15 @@ export function SymbolBar(p: BarProps) {
       </span>
       <span className="bar-controls">
         <Frames q={p.q} setQ={p.setQ} />
-        <Indicators q={p.q} setQ={p.setQ} />
-        <Lines data={p.data} q={p.q} setQ={p.setQ} />
-        <Formula data={p.data} q={p.q} setQ={p.setQ} />
-        <ShowChips q={p.q} setQ={p.setQ} />
+        {!p.tv && (
+          <>
+            <Indicators q={p.q} setQ={p.setQ} />
+            <Lines data={p.data} q={p.q} setQ={p.setQ} />
+            <Formula data={p.data} q={p.q} setQ={p.setQ} />
+            <ShowChips q={p.q} setQ={p.setQ} />
+          </>
+        )}
+        <TvButton tv={p.tv} onTv={p.onTv} />
       </span>
       <span className="grow" />
       <span className="position muted num" aria-live="polite" title={p.position}>
@@ -344,14 +368,19 @@ export function ToolRail({ tool, onTool, enabled }: { tool: Tool; onTool: (t: To
   );
 }
 
-export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data"> & { tool: Tool; onTool: (t: Tool) => void; enabled: boolean }) {
+export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv"> & { tool: Tool; onTool: (t: Tool) => void; enabled: boolean }) {
   return (
     <div className="ws-tools-row">
       <Frames q={p.q} setQ={p.setQ} />
-      <Indicators q={p.q} setQ={p.setQ} />
-      <Lines data={p.data} q={p.q} setQ={p.setQ} />
-      <Formula data={p.data} q={p.q} setQ={p.setQ} />
-      <ShowChips q={p.q} setQ={p.setQ} />
+      {!p.tv && (
+        <>
+          <Indicators q={p.q} setQ={p.setQ} />
+          <Lines data={p.data} q={p.q} setQ={p.setQ} />
+          <Formula data={p.data} q={p.q} setQ={p.setQ} />
+          <ShowChips q={p.q} setQ={p.setQ} />
+        </>
+      )}
+      <TvButton tv={p.tv} onTv={p.onTv} />
       <span className="grow" />
       <ToolRail tool={p.tool} onTool={p.onTool} enabled={p.enabled} />
     </div>
