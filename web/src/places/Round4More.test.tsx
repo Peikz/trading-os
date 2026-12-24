@@ -152,6 +152,7 @@ describe("The Chart's Notes and Lines tabs", () => {
     let saved = [{ mark_id: "m1", kind: "line", text: "Level 12.50" }];
     const sent = mockApi({
       [`GET /api/chart/${A}/saved`]: () => saved,
+      [`GET /api/chart/${A}/drawings`]: [],
       [`POST /api/chart/${A}/levels`]: () => {
         saved = [...saved, { mark_id: "m2", kind: "line", text: "Level 15.00" }];
         return { mark_id: "m2" };

@@ -391,8 +391,7 @@ button.link.queue-note { color: var(--accent-text); margin: 2px 0 var(--s1); }
 .chart-plot { flex: 1 1 0; min-height: 0; position: relative; }
 .chart-legend { flex: none; display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 8px 12px 6px; font-size: 12px; line-height: 1.3; }
 .chart-legend .ohlc { color: var(--text-2); }
-.chart.tool-draw, .chart.tool-erase { cursor: crosshair; }
-.chart.tool-move { cursor: grab; touch-action: none; }
+.chart[class*="tool-"]:not(.tool-none) { cursor: crosshair; }
 .strip {
   display: flex; gap: var(--s3); padding: 12px 4px; overflow-x: auto; scrollbar-width: thin;
   border-bottom: 1px solid var(--line);

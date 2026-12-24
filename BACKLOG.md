@@ -203,3 +203,4 @@ Still open (no default possible):
 - 2026-12-23 (later): No arrows on the Chart by default (Emil): scan hits and buys/sells are off until *Scan hits* or *My trades* is pressed; the Journal's trade chart keeps its fills. Next: Emil reviews the PR.
 - 2026-12-23 (later): The Chart names its lines (MAs, EMAs, AVWAPs) small in the top left corner, in their colours, with the value on the bar under the crosshair (Emil). Next: Emil reviews the PR.
 - 2026-12-24: *TV* on the Chart swaps in TradingView's own chart (their free widget), only when pressed (Emil). Next: Emil reviews the PR.
+- 2026-12-24 (later): TradingView's ten most used drawing tools in our own chart (Emil): select, move, colour, delete, undo, magnet; saved per stock in `data/chart_marks/` (append-only; new columns tool, points, colour). The old move and erase tools are gone: click a drawing instead. Next: Emil reviews the PR.

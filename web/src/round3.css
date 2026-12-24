@@ -306,6 +306,22 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
 .ws-stock .plan-head { flex-wrap: wrap; }
 .ws-stock .plan-head b { white-space: nowrap; }
 
+/* Drawings on the chart */
+.chart-hint { z-index: 3; pointer-events: none; }
+.drawings { position: absolute; left: 0; top: 0; z-index: 2; overflow: hidden; pointer-events: none; }
+.drawings text { font: 500 11px/1 "Inter Variable", Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.drawings text, .drawings text.boxed { paint-order: stroke; stroke: var(--bg-1); stroke-width: 3px; stroke-linejoin: round; }
+.drawings text.boxed { font-weight: 650; stroke-width: 5px; }
+.drawings .handle { fill: var(--bg-1); stroke: var(--accent-text); stroke-width: 2; }
+.draw-bar { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 2px; padding: 3px 6px; background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--r-sm); }
+.draw-bar .swatch { width: 26px; min-height: 26px; padding: 0; display: grid; place-items: center; background: transparent; border: 1px solid transparent; }
+.draw-bar .swatch i { width: 14px; height: 14px; border-radius: 50%; }
+.draw-bar .swatch[aria-pressed="true"] { border-color: var(--accent-line); background: var(--accent-tint); }
+.ws-rail.seg { overflow: auto; scrollbar-width: none; }
+.ws-rail.seg button { flex: none; }
+.ws-rail.seg button:disabled { opacity: 0.35; }
+.ws-rail.seg hr { flex: none; width: 20px; height: 1px; margin: 2px 0; border: 0; background: var(--border-2); }
+
 /* Comments on the chart */
 .comment.small { padding: 0 4px; }
 .ws-chart { overflow: hidden; }
@@ -324,4 +340,10 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
   .comment { min-height: 32px; min-width: 32px; justify-content: center; }
   .comment-box textarea { font-size: 16px; }
   .comment-box .icon-btn, .pane-name button { width: 44px; min-height: 44px; }
+}
+
+@media (max-width: 640px) {
+  .ws-tools-row .ws-rail.seg { flex: 0 0 100%; box-sizing: border-box; min-width: 0; justify-content: flex-start; }
+  .ws-rail.seg hr { width: 1px; height: 24px; margin: 0 2px; }
+  .draw-bar .swatch, .draw-bar .icon-btn { width: 34px; min-height: 40px; }
 }

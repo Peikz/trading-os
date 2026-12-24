@@ -27,6 +27,7 @@ export function BottomPanel({
   row,
   side = false,
   notesVersion = 0,
+  drawingsVersion = 0,
   open,
   onToggle,
   onMessage,
@@ -39,6 +40,8 @@ export function BottomPanel({
   side?: boolean;
   /** Goes up when a comment was written on the chart: the Notes tab reads again. */
   notesVersion?: number;
+  /** Goes up when a drawing on the chart is stored: the saved lines read again. */
+  drawingsVersion?: number;
   open: boolean;
   onToggle: () => void;
   onMessage: (t: string) => void;
@@ -84,7 +87,7 @@ export function BottomPanel({
           {symbol && tab === "position" && <PositionTab symbol={symbol} />}
           {symbol && tab === "lines" && data && data.ticker === symbol && (
             <>
-              <SavedLines ticker={symbol} data={data} version={data.marks.length} onSaved={onSaved} onMessage={onMessage} />
+              <SavedLines ticker={symbol} data={data} version={drawingsVersion} onSaved={onSaved} onMessage={onMessage} />
               <TypeIn ticker={symbol} data={data} onSaved={onSaved} onMessage={onMessage} />
               <IntradaySection ticker={symbol} />
               <p className="muted hint">{data.note}</p>
@@ -221,7 +224,7 @@ function SavedLines({
           Horizontal line
         </button>
       </div>
-      {marks && marks.length === 0 && <p className="muted">No lines yet. Add a level above, or draw with the line tool.</p>}
+      {marks && marks.length === 0 && <p className="muted">No lines yet. Add a level above, or draw with the tools beside the chart.</p>}
       {marks && marks.length > 0 && (
         <ul className="saved-lines" aria-label="Saved lines">
           {marks.map((m) => (

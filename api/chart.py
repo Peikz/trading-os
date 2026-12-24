@@ -30,9 +30,9 @@ from trading_os import (
 )
 
 CHART_NOTE = (
-    "Drag to pan, scroll or pinch to zoom. On the daily bars the ✏️ line tool draws a trend line "
-    "with two clicks; it is saved at once, for this stock. ✋ drags a line's ends to move it; "
-    "🧽 deletes the line you click. A line drawn past the last bar keeps extending each day. "
+    "Drag to pan, scroll or pinch to zoom. On the daily bars, pick a drawing tool beside the "
+    "chart and click its points; it is saved at once, for this stock. Click a drawing to move, "
+    "colour or delete it. "
     "Triangles: amber = a scan's hit, green/red = your buys/sells."
 )
 
@@ -44,6 +44,19 @@ class LineIn(BaseModel):
     y1: float
     label: str = ""
     extend: bool = True
+
+
+class PointIn(BaseModel):
+    time: dt.date
+    price: float
+
+
+class DrawingIn(BaseModel):
+    tool: str
+    points: list[PointIn] = Field(max_length=3)
+    colour: str | None = None
+    extend: bool = False
+    label: str = Field("", max_length=200)
 
 
 class AnchorIn(BaseModel):
@@ -139,6 +152,7 @@ def register(app: FastAPI, ctx: Context) -> None:
                         )
                     }
                     for m in saved
+                    if m["kind"] != "shape"
                 ],  # fmt: skip
                 "dates": [c["time"] for c in body["candles"]][-504:][::-1],
                 "tradingview": board_data.tradingview_url(t, exchange),
@@ -172,6 +186,24 @@ def register(app: FastAPI, ctx: Context) -> None:
             raise HTTPException(400, "Not a line, or both ends on one day.")
         points = line.model_dump()
         return {"mark_id": chart_marks.move(ctx.root(), t, mark_id, points, old, False)}
+
+    # --- the drawing tools: every drawing on the stock, saved under an id the chart makes
+
+    @app.get("/api/chart/{ticker}/drawings")
+    def drawings(ticker: str) -> list[dict]:
+        return chart_marks.drawings(ctx.root(), _ticker(ticker))
+
+    @app.put("/api/chart/{ticker}/drawings/{mark_id}")
+    def save_drawing(ticker: str, mark_id: str, body: DrawingIn) -> dict:
+        """A new drawing, a changed one, or (undo) one that was deleted."""
+        try:
+            chart_marks.save_drawing(
+                ctx.root(), _ticker(ticker), mark_id, body.tool,
+                [(p.time, p.price) for p in body.points], body.colour, body.extend, body.label,
+            )  # fmt: skip
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"mark_id": mark_id}
 
     @app.post("/api/chart/{ticker}/anchors")
     def add_anchor(ticker: str, anchor: AnchorIn) -> dict:

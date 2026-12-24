@@ -114,25 +114,67 @@ const PATHS: Record<string, ReactNode> = {
     </>
   ),
   pan: <path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" />,
-  draw: (
+  line: (
     <>
-      <path d="M5 18L19 6" />
+      <path d="M6.2 16.9L17.8 7.1" />
       <circle cx="5" cy="18" r="1.6" />
       <circle cx="19" cy="6" r="1.6" />
     </>
   ),
-  move: (
+  ray: (
     <>
-      <path d="M5 18L19 6" />
-      <circle cx="5" cy="18" r="2.6" />
+      <path d="M6.2 17L21 5" />
+      <circle cx="5" cy="18" r="1.6" />
+      <circle cx="13" cy="11.5" r="1.6" />
     </>
   ),
-  erase: (
+  hline: (
     <>
-      <path d="M8 20h11M5.5 14.5l7-8a1.5 1.5 0 0 1 2.1-.1l3 2.7a1.5 1.5 0 0 1 .1 2.1L12 19H9.5z" />
-      <path d="M9 11l5 4.5" />
+      <path d="M2.5 12h7.4M14.1 12h7.4" />
+      <circle cx="12" cy="12" r="2" />
     </>
   ),
+  hray: (
+    <>
+      <path d="M7 12h14.5" />
+      <circle cx="5" cy="12" r="2" />
+    </>
+  ),
+  vline: (
+    <>
+      <path d="M12 2.5v7.4M12 14.1v7.4" />
+      <circle cx="12" cy="12" r="2" />
+    </>
+  ),
+  channel: <path d="M3 14L17 4M7 20L21 10M5 17l1.6-1.1M9.5 13.8l2-1.4M14.5 10.2l2-1.4" />,
+  rect: (
+    <>
+      <path d="M6.6 6H19v10.4M17.4 18H5V7.6" />
+      <circle cx="5" cy="6" r="1.6" />
+      <circle cx="19" cy="18" r="1.6" />
+    </>
+  ),
+  fib: <path d="M3 5h18M3 10h18M3 14h18M3 19h18M6 19L18 5" />,
+  position: (
+    <>
+      <path d="M4 4h16v9H4zM4 13h16v6H4z" />
+      <path d="M9 10l3-3 3 3" />
+    </>
+  ),
+  measure: (
+    <>
+      <path d="M3 16L16 3l5 5L8 21z" />
+      <path d="M7 12l2 2M10 9l3 3M13 6l2 2" />
+    </>
+  ),
+  magnet: (
+    <>
+      <path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z" />
+      <path d="M6 8h4M14 8h4" />
+    </>
+  ),
+  undo: <path d="M8 5L4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3" />,
+  trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" />,
   more: (
     <>
       <circle cx="5" cy="12" r="1.4" />

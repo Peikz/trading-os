@@ -2,6 +2,8 @@
 
 import datetime as dt
 
+import pytest
+
 from trading_os import chart_marks
 
 A = "".join(["C", "H", "Q"])
@@ -94,3 +96,66 @@ def test_a_level_is_a_flat_line_that_persists_and_draws(tmp_path):
         chart_marks.add_level(tmp_path, A, 0, days[0], days[1])
     with pytest.raises(ValueError):
         chart_marks.add_level(tmp_path, A, 5, days[0], days[0])
+
+
+D0, D1, D2 = dt.date(2026, 1, 5), dt.date(2026, 1, 9), dt.date(2026, 1, 12)
+ID = "0123456789"
+
+
+def test_a_drawing_is_saved_changed_deleted_and_brought_back_under_one_id(tmp_path):
+    chart_marks.save_drawing(tmp_path, A, ID, "rect", [(D0, 10), (D1, 12)], "#26a69a")
+    [d] = chart_marks.drawings(tmp_path, A)
+    assert d["id"] == ID and d["tool"] == "rect" and d["colour"] == "#26a69a"
+    assert d["points"] == [{"time": "2026-01-05", "price": 10.0}, {"time": "2026-01-09", "price": 12.0}]  # fmt: skip  # noqa: E501
+    chart_marks.save_drawing(tmp_path, A, ID, "rect", [(D0, 10), (D2, 13)])
+    [d] = chart_marks.drawings(tmp_path, A)
+    assert d["points"][1] == {"time": "2026-01-12", "price": 13.0} and d["colour"] is None
+    chart_marks.remove(tmp_path, ID)
+    assert chart_marks.drawings(tmp_path, A) == []
+    chart_marks.save_drawing(tmp_path, A, ID, "rect", [(D0, 10), (D2, 13)])
+    assert len(chart_marks.drawings(tmp_path, A)) == 1
+    assert len(list(chart_marks.folder(tmp_path).glob("*.parquet"))) == 4  # append-only
+
+
+def test_a_trend_line_stays_a_line_and_old_lines_are_drawings(tmp_path):
+    old = chart_marks.add_line(tmp_path, A, D0, 10, D1, 11, "base")
+    chart_marks.add_anchor(tmp_path, A, D0)
+    chart_marks.save_drawing(tmp_path, A, ID, "line", [(D0, 9), (D1, 10)], "#ef5350")
+    marks = chart_marks.current(tmp_path, A)
+    assert sorted(marks["kind"]) == ["anchor", "line", "line"]
+    got = {d["id"]: d for d in chart_marks.drawings(tmp_path, A)}
+    assert set(got) == {old, ID}
+    assert got[old]["extend"] and got[old]["label"] == "base" and got[old]["colour"] is None
+    assert not got[ID]["extend"] and got[ID]["colour"] == "#ef5350"
+
+
+@pytest.mark.parametrize(
+    ("mark_id", "tool", "points", "colour"),
+    [
+        (ID, "brush", [(D0, 10)], None),
+        ("x", "hline", [(D0, 10)], None),
+        (ID, "hline", [(D0, 10), (D1, 10)], None),
+        (ID, "hline", [(D0, 0)], None),
+        (ID, "hline", [(D0, float("nan"))], None),
+        (ID, "ray", [(D0, 10), (D0, 11)], None),
+        (ID, "hline", [(D0, 10)], "red"),
+    ],
+)
+def test_a_drawing_that_is_not_whole_is_refused(tmp_path, mark_id, tool, points, colour):
+    with pytest.raises(ValueError):
+        chart_marks.save_drawing(tmp_path, A, mark_id, tool, points, colour)
+    assert not chart_marks.folder(tmp_path).exists()
+
+
+def test_an_id_belongs_to_one_stock_and_a_shape_is_named_in_the_list(tmp_path):
+    chart_marks.save_drawing(tmp_path, A, ID, "hline", [(D0, 10)])
+    with pytest.raises(ValueError, match="another stock"):
+        chart_marks.save_drawing(tmp_path, "OTHER", ID, "hline", [(D0, 10)])
+    chart_marks.save_drawing(tmp_path, A, "a" * 10, "fib", [(D0, 10), (D1, 12)])
+    chart_marks.save_drawing(tmp_path, A, "b" * 10, "vline", [(D1, 12)])
+    texts = [chart_marks.describe(m) for m in chart_marks.current(tmp_path, A).to_dict("records")]
+    assert sorted(texts) == [
+        "Fib retracement 2026-01-05 10.00 → 12.00",
+        "Horizontal line 10.00",
+        "Vertical line 2026-01-09",
+    ]

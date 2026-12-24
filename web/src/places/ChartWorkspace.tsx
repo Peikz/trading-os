@@ -4,13 +4,14 @@
 // (`#/chart?s=TICKER&list=ID`), the chart dominant, a list beside it to step through, and a
 // bottom panel with the stock's plan, notes, position and journal. Up/Down (or J/K) move to the
 // next stock on the list and the chart changes without a page load. On a phone the list is a
-// bottom sheet and the header has the step arrows. Drawing (trend lines: draw, move, erase) is
-// the existing DrawChart; the data is the existing chart API plus `/api/chart-lists`.
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type ChartData, type ChartQuery, type TrendLine } from "../api";
+// bottom sheet and the header has the step arrows. The drawing tools are
+// in ../drawings; the data is the existing chart API plus `/api/chart-lists`.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, type ChartData, type ChartQuery } from "../api";
 import { DrawChart, type Point, type Tool } from "../components/DrawChart";
+import { useDrawings } from "../drawings/useDrawings";
 import { setActive, syncFromRoute, useActive } from "../shell/active";
-import { CHART_FORMULA_KEY, CHART_PANES_KEY, CHART_SECOND_KEY, CHART_SHOW_KEY, CHART_SIDES_KEY, readChartShow, readPref, useArrowKeys, usePref, writePref } from "../shell/prefs";
+import { CHART_FORMULA_KEY, CHART_PANES_KEY, CHART_SECOND_KEY, CHART_SHOW_KEY, CHART_SIDES_KEY, DRAW_MAGNET_KEY, readChartShow, readPref, useArrowKeys, usePref, writePref } from "../shell/prefs";
 import { nameOf, useNames } from "../shell/symbols";
 import { ALL, chartListOf, useRunPick, useTodayRuns } from "../shell/todayRun";
 import { PHONE, typing, useMedia } from "../ui/kit";
@@ -224,22 +225,21 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   const fail = (e: Error) => setFlash(`Error: ${e.message}`);
   const fresh = data !== null && data.ticker === symbol;
-  const daily = q.timeframe === "Daily";
-  const draw = (a: Point, b: Point, extend: boolean) =>
-    api.addLine(symbol, { x0: a.time, y0: a.price, x1: b.time, y1: b.price, extend }).then(() => {
-      setFlash("Line saved.");
-      reload();
-    }, fail);
-  const move = (l: TrendLine, a: Point, b: Point) =>
-    api.moveLine(symbol, l.id, { x0: a.time, y0: a.price, x1: b.time, y1: b.price, extend: l.extend }).then(() => {
-      setFlash("Line moved.");
-      reload();
-    }, fail);
-  const erase = (l: TrendLine) =>
-    api.removeMark(symbol, l.id).then(() => {
-      setFlash("Line deleted.");
-      reload();
-    }, fail);
+  const toolsOn = q.timeframe === "Daily" && fresh && !tv;
+  const drawings = useDrawings(symbol, fail);
+  const [magnet, setMagnet] = usePref<boolean>(DRAW_MAGNET_KEY, false);
+  const undo = useRef<(() => void) | null>(null);
+  undo.current = toolsOn ? drawings.undo : null;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.shiftKey || typing(e) || !undo.current) return;
+      undo.current();
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const rail = { tool, onTool: setTool, enabled: toolsOn, magnet, onMagnet: () => setMagnet(!magnet), onUndo: drawings.undo };
 
   const bar = {
     symbol,
@@ -266,7 +266,6 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
       setWriting(null);
     },
   };
-  const toolsOn = daily && fresh && !tv;
 
   const chart = (
     <div className={`ws-chart${fresh ? "" : " stale"}`}>
@@ -280,9 +279,13 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
           height="fill"
           markerText={false}
           tool={toolsOn ? tool : "none"}
-          onDraw={draw}
-          onMove={move}
-          onErase={erase}
+          drawing={{
+            drawings: fresh ? drawings.list : [],
+            onSave: toolsOn && drawings.loaded ? drawings.save : undefined,
+            onDelete: drawings.remove,
+            onToolDone: () => setTool("none"),
+            magnet,
+          }}
           onRemovePane={(id) => setQ((x) => ({ ...x, panes: (x.panes ?? []).filter((p) => p !== id) }))}
           comments={q.comments === false ? undefined : comments}
           onComment={startComment}
@@ -327,7 +330,11 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
       open={bottomOpen}
       onToggle={() => setSides({ list: sideOpen, stock: !bottomOpen })}
       onMessage={setFlash}
-      onSaved={reload}
+      drawingsVersion={drawings.version}
+      onSaved={() => {
+        reload();
+        drawings.reload();
+      }}
     />
   );
 
@@ -337,7 +344,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
         <h1 className="sr-only">Chart</h1>
         <PhoneHeader {...bar} />
         {chart}
-        <ToolsRow q={q} setQ={setQ} data={data} tool={tool} onTool={setTool} enabled={toolsOn} tv={tv} onTv={bar.onTv} />
+        <ToolsRow q={q} setQ={setQ} data={data} rail={rail} tv={tv} onTv={bar.onTv} />
         {bottom}
         <Sheet title={position}>
           <div className="sheet-picker">
@@ -376,10 +383,10 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
             />
           </aside>
         )}
-        <ToolRail tool={tool} onTool={setTool} enabled={toolsOn} />
+        <ToolRail {...rail} />
         <div className="ws-charts">
           {chart}
-          {second.on && <SecondChart symbol={symbol} q={q} frame={second.frame} onFrame={(frame) => setSecond({ on: true, frame })} version={version} />}
+          {second.on && <SecondChart symbol={symbol} q={q} drawings={drawings.list} frame={second.frame} onFrame={(frame) => setSecond({ on: true, frame })} version={version} />}
         </div>
         {wide && bottomOpen && bottom}
       </div>
