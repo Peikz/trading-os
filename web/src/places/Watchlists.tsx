@@ -12,13 +12,13 @@ import { sortedRows } from "../components/Table";
 import { PriceAlerts, ScanLists } from "../pages/Watchlists";
 import { Sparkline } from "./chart/WatchPanel";
 import { useSparks } from "./chart/lists";
-import { hrefFor } from "../routes";
+import { ALERTS_HREF, go, hrefFor, showsAlerts } from "../routes";
 import { openChart } from "../shell/active";
 import { nameOf, useNames } from "../shell/symbols";
 import { Icon } from "../ui/Icon";
 import { PHONE, useMedia, usePopover } from "../ui/kit";
 
-type Pick = { kind: "list"; name: string } | { kind: "scan"; id: string; label: string } | { kind: "alerts" };
+type Pick = { kind: "list"; name: string } | { kind: "scan"; id: string; label: string };
 
 const num = (v: unknown): number | null => (typeof v === "number" ? v : null);
 const pct = (x: number | null) => (x === null ? "–" : `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`);
@@ -40,7 +40,8 @@ export function Watchlists({ params }: { params: URLSearchParams }) {
   const [names, setNames] = useState<string[] | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [scanCounts, setScanCounts] = useState<Record<string, number>>({});
-  const [alertCount, setAlertCount] = useState<number | null>(null);
+  const [alertCount, setAlertCount] = useState<{ on: number; fired: number } | null>(null);
+  const alerts = showsAlerts({ place: "watchlists", params }); // in the address, so the phone's Alerts tab opens them
   const [pick, setPick] = useState<Pick | null>(null);
   const [creating, setCreating] = useState(false);
   const [version, setVersion] = useState(0);
@@ -64,7 +65,7 @@ export function Watchlists({ params }: { params: URLSearchParams }) {
       (d) => setScanCounts(Object.fromEntries(Object.entries(d).map(([id, w]) => [id, w.rows.length]))),
       () => {},
     );
-    api.alerts().then((a) => setAlertCount(a.alerts.length), () => setAlertCount(null));
+    api.alerts().then((a) => setAlertCount({ on: a.alerts.length, fired: a.fired.length }), () => setAlertCount(null));
   }, [loadNames, version]);
 
   // The list in the address (?list=Name) or the first one
@@ -79,8 +80,16 @@ export function Watchlists({ params }: { params: URLSearchParams }) {
   const choose = (p: Pick) => {
     setCreating(false);
     setPick(p);
+    if (alerts) go("watchlists");
   };
-  const is = (p: Pick) => JSON.stringify(p) === JSON.stringify(pick) && !creating;
+  const startList = () => {
+    setCreating(true);
+    if (alerts) go("watchlists");
+  };
+  const openAlerts = () => {
+    window.location.hash = ALERTS_HREF;
+  };
+  const is = (p: Pick) => JSON.stringify(p) === JSON.stringify(pick) && !creating && !alerts;
 
   const rail = (
     <nav className="wl-rail" aria-label="Lists">
@@ -91,7 +100,7 @@ export function Watchlists({ params }: { params: URLSearchParams }) {
           <span className="muted num">{counts[n] ?? ""}</span>
         </button>
       ))}
-      <button className="rail-item add" aria-current={creating} onClick={() => setCreating(true)}>
+      <button className="rail-item add" aria-current={creating && !alerts} onClick={startList}>
         + New list
       </button>
       <div className="section-label">From the scans</div>
@@ -102,15 +111,19 @@ export function Watchlists({ params }: { params: URLSearchParams }) {
         </button>
       ))}
       <div className="section-label">Alerts</div>
-      <button className="rail-item" aria-current={is({ kind: "alerts" })} onClick={() => choose({ kind: "alerts" })}>
+      <button className="rail-item" aria-current={alerts} onClick={openAlerts}>
         <span>Price alerts</span>
-        <span className="muted num">{alertCount ?? ""}</span>
+        <span className="muted num">{alertCount?.on ?? ""}</span>
       </button>
     </nav>
   );
 
   const chips = (
     <div className="chip-row" role="group" aria-label="Lists">
+      <button className="pick-chip" aria-pressed={alerts} onClick={openAlerts}>
+        <Icon name="bell" size={14} /> Alerts <span className="num">{alertCount?.on ?? ""}</span>
+        {!!alertCount?.fired && <span className="num up"> · {alertCount.fired} fired</span>}
+      </button>
       {(names ?? []).map((n) => (
         <button key={n} className="pick-chip" aria-pressed={is({ kind: "list", name: n })} onClick={() => choose({ kind: "list", name: n })}>
           {n} <span className="num">{counts[n] ?? ""}</span>
@@ -121,13 +134,15 @@ export function Watchlists({ params }: { params: URLSearchParams }) {
           {label} <span className="num">{scanCounts[id] ?? ""}</span>
         </button>
       ))}
-      <button className="pick-chip" aria-pressed={is({ kind: "alerts" })} onClick={() => choose({ kind: "alerts" })}>
-        Alerts <span className="num">{alertCount ?? ""}</span>
-      </button>
     </div>
   );
 
-  const main = creating ? (
+  const main = alerts ? (
+    <div className="wl-main-pad">
+      {!phone && <h2>Price alerts</h2>}
+      <PriceAlerts firedFirst={phone} />
+    </div>
+  ) : creating ? (
     <NewList
       onCreated={(name) => {
         setCreating(false);
@@ -142,12 +157,6 @@ export function Watchlists({ params }: { params: URLSearchParams }) {
       <h2>{pick.label}</h2>
       <ScanLists only={pick.id} />
     </div>
-  ) : pick?.kind === "alerts" ? (
-    <div className="wl-main-pad">
-      <h2>Price alerts</h2>
-      <p className="muted">Alerts fire once when the price is crossed.</p>
-      <PriceAlerts />
-    </div>
   ) : (
     <p className="muted wl-main-pad">Loading…</p>
   );
@@ -157,8 +166,8 @@ export function Watchlists({ params }: { params: URLSearchParams }) {
       <h1 className="sr-only">Watchlists</h1>
       {phone && (
         <div className="phone-head">
-          <span className="phone-title">Watchlists</span>
-          <button className="ghost icon-btn big" aria-label="New list" onClick={() => setCreating(true)}>
+          <span className="phone-title">{alerts ? "Alerts" : "Watchlists"}</span>
+          <button className="ghost icon-btn big" aria-label="New list" onClick={startList}>
             <Icon name="plus" size={22} />
           </button>
         </div>

@@ -1,16 +1,16 @@
-// The phone's bottom bar: Today, Chart, Screener, Market and More. More is a sheet with every
+// The phone's bottom bar: Lists, Alerts, Today, Chart, Screener and More. More is a sheet with every
 // other page: the Journal's and the Lab's tabs. Safe-area padding at the bottom (styles.css).
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { chartHref, useActive } from "./active";
-import { hrefFor, PHONE_TABS, PLACES, type Place, TABS } from "../routes";
+import { ALERTS_HREF, hrefFor, PHONE_TABS, PLACES, type Place, TABS } from "../routes";
 import { Icon } from "../ui/Icon";
 
 const MORE: Place[] = PLACES.map((p) => p.id).filter((id) => !PHONE_TABS.includes(id));
 
-export function MobileNav({ place }: { place: Place }) {
+export function MobileNav({ place, alerts }: { place: Place; alerts: boolean }) {
   const [more, setMore] = useState(false);
   const active = useActive();
-  useEffect(() => setMore(false), [place]);
+  useEffect(() => setMore(false), [place, alerts]);
   useEffect(() => {
     if (!more) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMore(false);
@@ -23,14 +23,18 @@ export function MobileNav({ place }: { place: Place }) {
         {PHONE_TABS.map((id) => {
           const p = PLACES.find((x) => x.id === id)!;
           return (
-            <a
-              key={id}
-              href={id === "chart" ? chartHref(active) : hrefFor(id)}
-              aria-current={id === place ? "page" : undefined}
-            >
-              <Icon name={p.icon} size={22} />
-              {p.short ?? p.label}
-            </a>
+            <Fragment key={id}>
+              <a href={id === "chart" ? chartHref(active) : hrefFor(id)} aria-current={id === place && !alerts ? "page" : undefined}>
+                <Icon name={p.icon} size={22} />
+                {p.short ?? p.label}
+              </a>
+              {id === "watchlists" && (
+                <a href={ALERTS_HREF} aria-current={alerts ? "page" : undefined}>
+                  <Icon name="bell" size={22} />
+                  Alerts
+                </a>
+              )}
+            </Fragment>
           );
         })}
         <button

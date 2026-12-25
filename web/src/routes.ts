@@ -5,6 +5,8 @@
 // The old addresses (the twelve pages, and Stocks) still open the right place and tab, so
 // bookmarks and older links keep working.
 
+import { PHONE } from "./ui/kit";
+
 export type Place = "today" | "chart" | "watchlists" | "screener" | "market" | "journal" | "practice" | "lab";
 
 export const PLACES: { id: Place; label: string; icon: string; question: string; short?: string }[] = [
@@ -21,8 +23,9 @@ export const PLACES: { id: Place; label: string; icon: string; question: string;
 /** The places in the top bar; Practice and Lab are in its More menu. */
 export const MAIN_PLACES: Place[] = ["chart", "today", "watchlists", "screener", "market", "journal"];
 
-/** The places on the phone's bottom bar; the rest are in More. */
-export const PHONE_TABS: Place[] = ["chart", "today", "watchlists", "screener"];
+/** The places on the phone's bottom bar (the lists first, and Alerts beside them: Emil, 25 Dec
+ * 2026); the rest are in More. */
+export const PHONE_TABS: Place[] = ["watchlists", "today", "chart", "screener"];
 
 export const TABS: Record<Place, readonly (readonly [string, string])[]> = {
   today: [],
@@ -81,9 +84,14 @@ export function listOfSource(src: string | null | undefined): string | undefined
   return undefined;
 }
 
-/** The page the dashboard opens on (Emil, 23 Dec 2026): the Chart, unless the address is a push
- * link (`/?push=am&t=A,B`), which is for Today. */
-const startPlace = (search: string): Place => (/[?&](push|t|screen)=/.test(search) ? "today" : "chart");
+/** The page the dashboard opens on: the Chart (Emil, 23 Dec 2026), on a phone the watchlists
+ * (25 Dec 2026), unless the address is a push link (`/?push=am&t=A,B`), which is for Today. */
+export const homePlace = (): Place => (typeof window.matchMedia === "function" && window.matchMedia(PHONE).matches ? "watchlists" : "chart");
+const startPlace = (search: string): Place => (/[?&](push|t|screen)=/.test(search) ? "today" : homePlace());
+
+/** The price alerts have an address of their own inside Watchlists. */
+export const ALERTS_HREF = "#/watchlists?show=alerts";
+export const showsAlerts = (r: Pick<Route, "place" | "params">) => r.place === "watchlists" && r.params.get("show") === "alerts";
 
 export function parseHash(hash: string, search = window.location.search): Route {
   const raw = hash.replace(/^#\/?/, "");

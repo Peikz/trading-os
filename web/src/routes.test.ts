@@ -1,4 +1,4 @@
-import { hrefFor, parseHash, stockLink } from "./routes";
+import { ALERTS_HREF, hrefFor, parseHash, showsAlerts, stockLink } from "./routes";
 
 describe("routes", () => {
   it("reads the seven places and their tabs, the first tab by default", () => {
@@ -10,6 +10,16 @@ describe("routes", () => {
     expect(parseHash("#/practice")).toMatchObject({ place: "practice", tab: "" });
     expect(parseHash("#/lab/nope")).toMatchObject({ place: "lab", tab: "research" });
     expect(parseHash("#/nowhere")).toMatchObject({ place: "chart" });
+  });
+
+  it("opens a phone on the watchlists, a push link still on Today", () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(max-width: 640px)" }));
+    expect(parseHash("")).toMatchObject({ place: "watchlists" });
+    expect(parseHash("", "?push=am&t=WZQW")).toMatchObject({ place: "today" });
+    expect(parseHash("#/chart?s=WZQW")).toMatchObject({ place: "chart" });
+    vi.unstubAllGlobals();
+    expect(showsAlerts(parseHash(ALERTS_HREF))).toBe(true);
+    expect(showsAlerts(parseHash("#/watchlists"))).toBe(false);
   });
 
   it("sends the twelve old page addresses to their place and tab", () => {

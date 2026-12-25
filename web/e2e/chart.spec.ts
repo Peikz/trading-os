@@ -184,7 +184,7 @@ test.describe("on a phone", () => {
     await open(page, "chart?list=hits");
     await expect(symbol(page)).toHaveText(rows[0].ticker);
     const tabs = page.getByRole("navigation", { name: "Places (phone)" });
-    await expect(tabs.getByRole("link")).toHaveText(["Chart", "Today", "Lists", "Screener"]);
+    await expect(tabs.getByRole("link")).toHaveText(["Lists", "Alerts", "Today", "Chart", "Screener"]);
     await expect(tabs.getByRole("button", { name: "More" })).toBeVisible();
     const chart = await chartBox(page);
     expect(chart.width).toBeGreaterThanOrEqual(388);
