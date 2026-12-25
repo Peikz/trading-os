@@ -46,6 +46,14 @@ describe("what the tools draw", () => {
     expect(segs(sketch("hray", ["2026-06-03", 15]))).toEqual([[[20, 50], [200, 50]]]);
     expect(segs(sketch("vline", ["2026-06-03", 15]))).toEqual([[[20, 0], [20, 200]]]);
   });
+  it("a price alert is a line across the chart with its bell and words; the price follows a drag", () => {
+    const alert = { ...sketch("alert", ["2026-06-12", 15]), label: "above {} · change ≥ 5%" };
+    expect(segs(alert)).toEqual([[[0, 50], [200, 50]]]);
+    expect(texts(alert)).toEqual(["above 15.00 · change ≥ 5%"]);
+    expect(texts(moveAll(alert, 0, 1.5, axis)!)).toEqual(["above 16.50 · change ≥ 5%"]);
+    expect(hitOf(alert, s, [100, 52], 8)).toBe("line");
+    expect(clicksOf("alert")).toBe(1);
+  });
   it("a channel's second line runs through the third point, level with the first", () => {
     const [first, second] = segs(sketch("channel", ["2026-06-01", 10], ["2026-06-03", 12], ["2026-06-02", 14])); // 3 above 11
     expect(first).toEqual([[0, 100], [20, 80]]);

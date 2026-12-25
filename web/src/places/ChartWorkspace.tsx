@@ -7,6 +7,8 @@
 // bottom sheet and the header has the step arrows. The drawing tools are
 // in ../drawings; the data is the existing chart API plus `/api/chart-lists`.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertForm, bodyOf } from "../alerts/AlertForm";
+import { useAlerts } from "../alerts/useAlerts";
 import { api, type ChartData, type ChartQuery } from "../api";
 import { DrawChart, type Point, type Tool } from "../components/DrawChart";
 import { useDrawings } from "../drawings/useDrawings";
@@ -19,7 +21,7 @@ import { BottomPanel } from "./chart/BottomPanel";
 import { CommentBox, type OpenComment, useComments } from "./chart/Comments";
 import { type SortKey, sortRows, useChartList, useChartLists, useListView } from "./chart/lists";
 import { type Frame, SecondChart } from "./chart/SecondChart";
-import { PhoneHeader, SymbolBar, ToolRail, ToolsRow } from "./chart/SymbolBar";
+import { PhoneHeader, quote, SymbolBar, ToolRail, ToolsRow } from "./chart/SymbolBar";
 import { TradingViewChart, tvSymbol } from "./chart/TradingViewChart";
 import { ColumnsMenu, ListFilter, ListPicker, PhoneList, Sheet, WatchTable } from "./chart/WatchPanel";
 import { GREEN } from "./today/WatchNote";
@@ -227,6 +229,16 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   const fresh = data !== null && data.ticker === symbol;
   const toolsOn = q.timeframe === "Daily" && fresh && !tv;
   const drawings = useDrawings(symbol, fail);
+  const alerts = useAlerts(symbol, quote(row, data, symbol).last, setFlash);
+  const [editing, setEditing] = useState<string | null>(null); // the alert whose form is open
+  useEffect(() => setEditing(null), [symbol, tv]);
+  useEffect(() => {
+    if (!editing) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setEditing(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editing]);
+  const edited = editing ? alerts.find(editing) : null;
   const [magnet, setMagnet] = usePref<boolean>(DRAW_MAGNET_KEY, false);
   const undo = useRef<(() => void) | null>(null);
   undo.current = toolsOn ? drawings.undo : null;
@@ -239,7 +251,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const rail = { tool, onTool: setTool, enabled: toolsOn, magnet, onMagnet: () => setMagnet(!magnet), onUndo: drawings.undo };
+  const rail = { tool, onTool: setTool, enabled: toolsOn, alerts: alerts.ready, magnet, onMagnet: () => setMagnet(!magnet), onUndo: drawings.undo };
 
   const bar = {
     symbol,
@@ -280,9 +292,10 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
           markerText={false}
           tool={toolsOn ? tool : "none"}
           drawing={{
-            drawings: fresh ? drawings.list : [],
-            onSave: toolsOn && drawings.loaded ? drawings.save : undefined,
-            onDelete: drawings.remove,
+            drawings: fresh ? [...drawings.list, ...alerts.lines(data.candles[data.candles.length - 1].time)] : [],
+            onSave: toolsOn && drawings.loaded ? (d) => (d.tool === "alert" ? alerts.save(d) : drawings.save(d)) : undefined,
+            onDelete: (d) => (d.tool === "alert" ? alerts.remove(d) : drawings.remove(d)),
+            onBell: alerts.ready ? (d) => (d.tool === "alert" ? setEditing(d.id) : alerts.at(d.points[0].price)) : undefined,
             onToolDone: () => setTool("none"),
             magnet,
           }}
@@ -313,6 +326,19 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
         />
       )}
       {!tv && data && fresh && data.candles.length === 0 && <p className="muted ws-empty">No daily bars for {symbol} in the data repo yet.</p>}
+      {edited && (
+        <div className="alert-box" role="dialog" aria-label="Edit alert">
+          <AlertForm
+            key={edited.alert_id}
+            menu={alerts.menu}
+            initial={bodyOf(edited)}
+            tickerFixed
+            submit="Save alert"
+            onSubmit={(body) => alerts.submit(edited.alert_id, body).then(() => setEditing(null))}
+            onCancel={() => setEditing(null)}
+          />
+        </div>
+      )}
       {flash && (
         <p className="flash" role="status">
           {flash}

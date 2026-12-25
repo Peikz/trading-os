@@ -2,7 +2,8 @@
 // export, each one checked, with feedback), your price alerts (and what fired today), and the
 // scans' EP-Watch and BO-Watch. Saved in the data repo; Save & push sends them to GitHub.
 import { useEffect, useState } from "react";
-import { api, type Alerts, type ScanWatchlists, type WatchAdded } from "../api";
+import { AlertForm, alertText, bodyOf } from "../alerts/AlertForm";
+import { api, type Alert, type AlertBody, type Alerts, type ScanWatchlists, type WatchAdded } from "../api";
 import { Marked, Table } from "../components/Table";
 import { readText } from "../format";
 import { stripIcons } from "../plain";
@@ -63,10 +64,8 @@ export function AddToList({ name, onAdded }: { name: string; onAdded: (name: str
 
 export function PriceAlerts({ firedFirst = false }: { firedFirst?: boolean }) {
   const [data, setData] = useState<Alerts | null>(null);
-  const [ticker, setTicker] = useState("");
-  const [level, setLevel] = useState("");
-  const [side, setSide] = useState("above");
-  const [note, setNote] = useState("");
+  const [editing, setEditing] = useState<Alert | null>(null);
+  const [saved, setSaved] = useState(0); // a new form after each alert
   const [message, setMessage] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   useEffect(() => {
@@ -92,17 +91,14 @@ export function PriceAlerts({ firedFirst = false }: { firedFirst?: boolean }) {
     }
   };
 
-  const add = () =>
-    api.addAlert(ticker, Number(level), side, note).then(
-      (a) => {
-        setData(a);
-        setMessage(a.message ?? null);
-        setTicker("");
-        setLevel("");
-        setNote("");
-      },
-      (e: Error) => setMessage(`Error: ${e.message}`),
-    );
+  const submit = async (body: AlertBody) => {
+    const out = editing ? await api.saveAlert(editing.alert_id, body) : await api.addAlert(body);
+    setData(out);
+    setMessage(out.message ?? null);
+    setEditing(null);
+    setSaved((n) => n + 1);
+  };
+  const byId = (id: unknown) => data?.alerts.find((a) => a.alert_id === id);
 
   // What fired today: under your alerts, or (on a phone) before everything else
   const fired = data && data.fired.length > 0 && (
@@ -121,28 +117,18 @@ export function PriceAlerts({ firedFirst = false }: { firedFirst?: boolean }) {
       {firedFirst && data && (fired || <p className="muted">None fired today.</p>)}
       <p className="muted">
         The alert watcher checks every minute of the New York session and pushes once when a
-        price is hit: your alerts below, last close's BO-Watch and MA-surf pivots, and your open
-        positions' stops. Your alerts end after they fire.
+        price is hit: your alerts below (with their conditions), last close's BO-Watch and MA-surf pivots, and your open
+        positions' stops. An alert of yours ends after it fires,
+        unless it is set to once a day.
       </p>
-      <div className="row">
-        <input aria-label="Ticker" placeholder="Ticker" value={ticker} onChange={(e) => setTicker(e.target.value)} />
-        <input
-          aria-label="Price"
-          type="number"
-          step="0.01"
-          min="0"
-          placeholder="Price"
-          value={level}
-          onChange={(e) => setLevel(e.target.value)}
-        />
-        <select aria-label="When it trades" value={side} onChange={(e) => setSide(e.target.value)}>
-          {(data?.directions ?? ["above", "below"]).map((d) => (
-            <option key={d}>{d}</option>
-          ))}
-        </select>
-        <input aria-label="Note (in the push)" placeholder="Note (in the push)" value={note} onChange={(e) => setNote(e.target.value)} />
-        <button onClick={add}>Add alert</button>
-      </div>
+      <AlertForm
+        key={editing?.alert_id ?? `new-${saved}`}
+        menu={data}
+        initial={editing ? bodyOf(editing) : undefined}
+        submit={editing ? "Save alert" : "Add alert"}
+        onSubmit={submit}
+        onCancel={editing ? () => setEditing(null) : undefined}
+      />
       {message && <p className={message.startsWith("Error") ? "error" : "ok"}>{message}</p>}
       {data && data.alerts.length === 0 && <p className="muted">No alerts of your own yet.</p>}
       {data && data.alerts.length > 0 && (
@@ -158,24 +144,38 @@ export function PriceAlerts({ firedFirst = false }: { firedFirst?: boolean }) {
         )}
         <Table
           label="Your alerts"
-          columns={[" ", "ticker", "direction", "level", "note", ""]}
-          rows={data.alerts.map((a) => ({ ...a }))}
+          columns={[" ", "ticker", "text", ...(data.conditions ? ["repeat", "until"] : []), "note", ""]}
+          headers={{ text: "When", repeat: "Push", until: "Last day" }}
+          rows={data.alerts.map((a) => ({
+            alert_id: a.alert_id, ticker: a.ticker, text: alertText(a), note: a.note, until: a.until ?? "",
+            repeat: a.repeat === "daily" ? "once a day" : "once",
+          }))}
           render={(c, r) =>
             c === " " ? (
               <input
                 type="checkbox"
-                aria-label={`Select ${r.ticker} ${r.direction} ${r.level}`}
+                aria-label={`Select ${r.ticker} ${r.text}`}
                 checked={picked.has(String(r.alert_id))}
                 onChange={() => toggle(String(r.alert_id))}
               />
             ) : c === "" ? (
-              <button
-                className="ghost icon-btn"
-                aria-label={`Remove ${r.ticker} ${r.direction} ${r.level}`}
-                onClick={() => api.removeAlert(String(r.alert_id)).then(setData)}
-              >
-                <Icon name="x" size={16} />
-              </button>
+              <>
+                {data.conditions && (
+                  <button className="ghost icon-btn" aria-label={`Edit ${r.ticker} ${r.text}`} onClick={() => setEditing(byId(r.alert_id) ?? null)}>
+                    <Icon name="note" size={16} />
+                  </button>
+                )}
+                <button
+                  className="ghost icon-btn"
+                  aria-label={`Remove ${r.ticker} ${r.text}`}
+                  onClick={() => {
+                    if (editing?.alert_id === r.alert_id) setEditing(null);
+                    api.removeAlert(String(r.alert_id)).then(setData, (e: Error) => setMessage(`Error: ${e.message}`));
+                  }}
+                >
+                  <Icon name="x" size={16} />
+                </button>
+              </>
             ) : undefined
           }
         />

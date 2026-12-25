@@ -347,3 +347,21 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
   .ws-rail.seg hr { width: 1px; height: 24px; margin: 0 2px; }
   .draw-bar .swatch, .draw-bar .icon-btn { width: 34px; min-height: 40px; }
 }
+
+/* Alerts: the form, on its page and over the chart */
+.alert-form { max-width: 560px; }
+.alert-form .row > .grow { flex: 1 1 160px; }
+.conds { list-style: none; margin: var(--s1) 0; padding: 0; display: grid; gap: 6px; }
+.cond { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--s1); padding: 6px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm); }
+.cond-name { font-weight: 600; }
+.cond input { width: 96px; }
+.cond input[type="time"] { width: 124px; }
+.alert-form .row input[type="number"] { width: 190px; }
+.cond .icon-btn { margin-left: auto; }
+.cond small { flex-basis: 100%; }
+.alert-box { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); z-index: 6; width: min(520px, calc(100% - 16px)); box-sizing: border-box; max-height: calc(100% - 40px); overflow-y: auto; padding: var(--s1) var(--s2); background: var(--raised); border: 1px solid var(--line-2); border-radius: var(--r); box-shadow: var(--shadow); }
+.draw-bar .chip-toggle { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+@media (max-width: 640px) {
+  .alert-form input, .alert-form select { font-size: 16px; min-height: 44px; max-width: 100%; }
+  .alert-box { position: fixed; top: auto; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); left: 0; transform: none; width: 100%; max-height: 72dvh; z-index: 34; border-radius: var(--r) var(--r) 0 0; }
+}

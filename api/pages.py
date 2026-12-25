@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 
 from api.serialize import records, scalar
 from trading_os import (
+    alert_conditions,
     alerts,
     board_data,
     conviction,
@@ -86,11 +87,20 @@ class NoteText(BaseModel):
     text: str
 
 
+class ConditionIn(BaseModel):
+    kind: str
+    side: str
+    value: float | str | None = None
+
+
 class AlertIn(BaseModel):
     ticker: str
-    level: float
+    level: float | None = None
     direction: Literal["above", "below"] = "above"
     note: str = ""
+    conditions: list[ConditionIn] = Field(default_factory=list)
+    repeat: Literal["once", "daily"] = "once"
+    until: dt.date | None = None
 
 
 class Shot(BaseModel):
@@ -273,25 +283,47 @@ def register(app: FastAPI, ctx: Context) -> None:
     @app.get("/api/alerts")
     def alert_list() -> dict:
         """Your price alerts that are on, and what fired today (New York's session)."""
-        on = alerts.current(ctx.root())
         today = journal_view.ny_today(ctx.cfg())
+        on = alerts.current(ctx.root(), today)
         fired = alerts.fired(ctx.root(), today)
         cols = ["fired_ts", "kind", "ticker", "level", "price", "note"]
         return {
             "directions": list(alerts.DIRECTIONS),
-            "alerts": records(on),
+            "alerts": [
+                r | {"text": alerts.text(r), "conditions": alert_conditions.load(r["conditions"])}
+                for r in records(on)
+            ],
+            "conditions": alert_conditions.catalogue(),
+            "max_conditions": alert_conditions.MAX_CONDITIONS,
             "fired": [{k: scalar(f.get(k)) for k in cols} for f in fired],
         }
 
-    @app.post("/api/alerts")
-    def alert_add(a: AlertIn) -> dict:
+    def alert_save(a: AlertIn, alert_id: str | None = None) -> dict:
+        conditions = [c.model_dump() for c in a.conditions]
         try:
-            alerts.add(ctx.root(), a.ticker, a.level, a.direction, a.note)
+            saved = alerts.add(
+                ctx.root(), a.ticker, a.level, a.direction, a.note, conditions, a.repeat, a.until,
+                alert_id,
+            )  # fmt: skip
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return alert_list() | {
-            "message": f"Alert set: {a.ticker.strip().upper()} {a.direction} {a.level:.2f}."
-        }
+        out = alert_list()
+        when = next((r["text"] for r in out["alerts"] if r["alert_id"] == saved), None)
+        if when is None:  # its last day is already over
+            return out | {"alert_id": saved, "message": "Saved, but its last day is over."}
+        word = "set" if alert_id is None else "changed"
+        message = f"Alert {word}: {a.ticker.strip().upper()} {when}."
+        return out | {"alert_id": saved, "message": message}
+
+    @app.post("/api/alerts")
+    def alert_add(a: AlertIn) -> dict:
+        return alert_save(a)
+
+    @app.put("/api/alerts/{alert_id}")
+    def alert_change(alert_id: str, a: AlertIn) -> dict:
+        if alert_id not in set(alerts.current(ctx.root())["alert_id"]):
+            raise HTTPException(404, "That alert has fired or was removed.")
+        return alert_save(a, alert_id)
 
     @app.delete("/api/alerts/{alert_id}")
     def alert_remove(alert_id: str) -> dict:

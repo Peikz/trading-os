@@ -8,7 +8,7 @@ import { DRAW_COLOUR_KEY, usePref } from "../shell/prefs";
 import { Icon } from "../ui/Icon";
 import { typing } from "../ui/kit";
 import {
-  axisOf, canAdd, clicksOf, COLOURS, DRAW_TOOLS, type Drawing, finish, handlesOf, hitOf, isDrawTool, moveAll, movePoint,
+  ALL_TOOLS, axisOf, canAdd, clicksOf, COLOURS, type Drawing, finish, handlesOf, hitOf, isDrawTool, moveAll, movePoint,
   nameOfTool, newId, type Point, roundPrice, type Scale, type Shape, shapesOf, type Sketch, snap, type XY,
 } from "./model";
 
@@ -25,6 +25,8 @@ export interface DrawingProps {
   onDelete?: (d: Drawing) => void;
   onToolDone?: () => void;
   magnet?: boolean;
+  /** The bell of a selected line: edit an alert, or set one at a level line's price. */
+  onBell?: (d: Drawing) => void;
 }
 
 interface Props extends DrawingProps {
@@ -43,6 +45,12 @@ function Mark({ s }: { s: Shape }) {
   if (s.kind === "seg")
     return <line x1={s.a[0]} y1={s.a[1]} x2={s.b[0]} y2={s.b[1]} stroke={s.colour} strokeWidth={s.thin ? 1 : 2} strokeDasharray={s.dash ? "5 4" : undefined} />;
   if (s.kind === "area") return <polygon points={s.pts.map((p) => p.join(",")).join(" ")} fill={s.colour} fillOpacity={s.faint ? 0.08 : 0.15} />;
+  if (s.kind === "bell")
+    return (
+      <g transform={`translate(${s.at[0]} ${s.at[1]}) scale(0.58)`} fill="none" stroke={s.colour} strokeWidth={2.4} strokeLinejoin="round" strokeLinecap="round">
+        <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0" />
+      </g>
+    );
   return (
     <text x={s.at[0]} y={s.at[1]} fill={s.colour} textAnchor={s.anchor} className={s.boxed ? "boxed" : undefined}>
       {s.text}
@@ -51,7 +59,7 @@ function Mark({ s }: { s: Shape }) {
 }
 
 export function DrawingLayer(props: Props) {
-  const { handle, box, tool, share, redraw, drawings, onSave, onDelete, onComment } = props;
+  const { handle, box, tool, share, redraw, drawings, onSave, onDelete, onComment, onBell } = props;
   const [, tick] = useState(0);
   redraw.current = () => tick((n) => n + 1);
   const [draft, setDraft] = useState<{ points: Point[]; to: Point } | null>(null);
@@ -326,7 +334,7 @@ export function DrawingLayer(props: Props) {
     else if (points.length === 2) shown.push({ ...sketch(points), tool: "line" });
   }
   const active = selected && (shown.find((d) => d.id === selected.id) ?? selected);
-  const steps = isDrawTool(tool) && onSave ? DRAW_TOOLS.find(([id]) => id === tool)![2] : null;
+  const steps = isDrawTool(tool) && onSave ? ALL_TOOLS.find(([id]) => id === tool)![2] : null;
   const hint = tool === "comment" && onComment ? "Click where the comment goes." : steps?.[draft?.points.length ?? 0];
   return (
     <>
@@ -344,7 +352,7 @@ export function DrawingLayer(props: Props) {
       </svg>
       {selected && onSave && !drag && (
         <div className="draw-bar" role="toolbar" aria-label={`${nameOfTool(selected.tool)} selected`}>
-          {selected.tool !== "position" &&
+          {selected.tool !== "position" && selected.tool !== "alert" &&
             COLOURS.map(([c, name]) => (
               <button
                 key={c}
@@ -366,7 +374,17 @@ export function DrawingLayer(props: Props) {
               Extend
             </button>
           )}
-          <button type="button" className="ghost icon-btn" aria-label="Delete this drawing" title="Delete (Del)" onClick={() => onDelete?.(selected)}>
+          {onBell && ["hline", "hray", "alert"].includes(selected.tool) && (
+            <button
+              type="button"
+              className="chip-toggle"
+              title={selected.tool === "alert" ? "Its conditions, how often, its last day and note" : "Set a price alert at this line"}
+              onClick={() => onBell(selected)}
+            >
+              <Icon name={selected.tool === "alert" ? "note" : "bell"} size={14} /> {selected.tool === "alert" ? "Edit alert" : "Set alert"}
+            </button>
+          )}
+          <button type="button" className="ghost icon-btn" aria-label={selected.tool === "alert" ? "Delete this alert" : "Delete this drawing"} title="Delete (Del)" onClick={() => onDelete?.(selected)}>
             <Icon name="trash" size={16} />
           </button>
         </div>

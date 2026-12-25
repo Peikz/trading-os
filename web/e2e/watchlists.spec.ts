@@ -89,19 +89,21 @@ test.describe("on a phone", () => {
     await page.waitForLoadState("networkidle");
     await page.screenshot({ path: "test-results/phone-lists.png" });
 
-    await tabs.getByRole("link", { name: "Alerts" }).tap();
-    await expect(tabs.getByRole("link", { name: "Alerts" })).toHaveAttribute("aria-current", "page");
-    await expect(tabs.getByRole("link", { name: "Lists" })).not.toHaveAttribute("aria-current", "page");
+    await expect(tabs.getByRole("link")).toHaveText(["Lists", "Today", "Chart", "Screener"]);
+    const chips = page.getByRole("group", { name: "Lists" });
+    await chips.getByRole("button", { name: /^Alerts/ }).tap();
+    await expect(tabs.getByRole("link", { name: "Lists" })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("button", { name: "Add alert" })).toBeVisible();
     await expect(page.getByText("None fired today.").or(page.getByText(/^Fired today/))).toBeVisible();
+    for (const kind of ["rvol", "extreme"]) await page.getByLabel("Add a condition").selectOption(kind);
     await page.waitForLoadState("networkidle");
     await page.screenshot({ path: "test-results/phone-alerts.png" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 
     // A list's chip, and the Lists tab, lead back
-    await page.getByRole("group", { name: "Lists" }).getByRole("button", { name: /^BO-Watch/ }).tap();
+    await chips.getByRole("button", { name: /^BO-Watch/ }).tap();
     await expect(page.getByRole("heading", { name: "BO-Watch" })).toBeVisible();
-    await tabs.getByRole("link", { name: "Alerts" }).tap();
+    await chips.getByRole("button", { name: /^Alerts/ }).tap();
     await tabs.getByRole("link", { name: "Lists" }).tap();
     await expect(page.getByRole("button", { name: "Add alert" })).toHaveCount(0);
   });

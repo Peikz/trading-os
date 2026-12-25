@@ -42,7 +42,7 @@ test("daily, weekly and monthly bars", async ({ page }) => {
   expect(counts.Monthly).toBeGreaterThanOrEqual(24);
   expect(counts.Monthly).toBeLessThanOrEqual(26);
   // The drawing tools are for the daily bars only
-  await expect(page.getByRole("group", { name: "Tools" }).getByRole("button")).toHaveCount(14);
+  await expect(page.getByRole("group", { name: "Tools" }).getByRole("button")).toHaveCount(15);
   await bars.getByRole("button", { name: "W", exact: true }).click();
   await expect(page.getByRole("group", { name: "Tools" })).toHaveCount(0);
 });
@@ -184,7 +184,7 @@ test.describe("on a phone", () => {
     await open(page, "chart?list=hits");
     await expect(symbol(page)).toHaveText(rows[0].ticker);
     const tabs = page.getByRole("navigation", { name: "Places (phone)" });
-    await expect(tabs.getByRole("link")).toHaveText(["Lists", "Alerts", "Today", "Chart", "Screener"]);
+    await expect(tabs.getByRole("link")).toHaveText(["Lists", "Today", "Chart", "Screener"]);
     await expect(tabs.getByRole("button", { name: "More" })).toBeVisible();
     const chart = await chartBox(page);
     expect(chart.width).toBeGreaterThanOrEqual(388);

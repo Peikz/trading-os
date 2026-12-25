@@ -277,9 +277,39 @@ export interface StockNote {
 export interface Alert {
   alert_id: string;
   ticker: string;
-  level: number;
+  level: number | null; // null: its conditions decide
   direction: string;
   note: string;
+  /** In words ("above 12.50 · RVOL ≥ 2"). This and the rest are missing on an older program. */
+  text?: string;
+  conditions?: AlertCondition[];
+  repeat?: string;
+  until?: string;
+}
+
+export interface AlertCondition {
+  kind: string;
+  side: string;
+  value: number | string | null;
+}
+/** A condition the form offers (trading_os/alert_conditions.py). */
+export interface ConditionKind {
+  kind: string;
+  name: string;
+  sides: { side: string; text: string }[];
+  default: number | string | null;
+  unit: string;
+  choices: number[] | null;
+  hint: string;
+}
+export interface AlertBody {
+  ticker: string;
+  level: number | null;
+  direction: string;
+  note: string;
+  conditions: AlertCondition[];
+  repeat: string; // once | daily
+  until: string | null;
 }
 
 export interface Alerts {
@@ -287,6 +317,9 @@ export interface Alerts {
   alerts: Alert[];
   fired: Row[];
   message?: string;
+  alert_id?: string; // the one just saved
+  conditions?: ConditionKind[];
+  max_conditions?: number;
 }
 
 export interface GradeNote {
@@ -1065,8 +1098,8 @@ export const api = {
   addStockNote: (ticker: string, text: string) =>
     post<StockNote[]>(`/api/stock-notes/${enc(ticker)}`, { text }),
   alerts: () => request<Alerts>("/api/alerts"),
-  addAlert: (ticker: string, level: number, direction: string, note = "") =>
-    post<Alerts>("/api/alerts", { ticker, level, direction, note }),
+  addAlert: (a: Partial<AlertBody> & { ticker: string }) => post<Alerts>("/api/alerts", a),
+  saveAlert: (id: string, a: AlertBody) => post<Alerts>(`/api/alerts/${enc(id)}`, a, "PUT"),
   removeAlert: (id: string) => request<Alerts>(`/api/alerts/${enc(id)}`, { method: "DELETE" }),
   grade: (kind: "signal" | "trade", ref: string) =>
     request<GradeNote>(`/api/grades/${kind}/${enc(ref)}`),

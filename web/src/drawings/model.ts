@@ -6,7 +6,7 @@ export interface Point {
   time: string; // YYYY-MM-DD, also a day after the last bar
   price: number;
 }
-export type SavedTool = "line" | "ray" | "hline" | "hray" | "vline" | "channel" | "rect" | "fib" | "position";
+export type SavedTool = "line" | "ray" | "hline" | "hray" | "vline" | "channel" | "rect" | "fib" | "position" | "alert";
 export type DrawTool = SavedTool | "measure";
 export interface Drawing {
   id: string;
@@ -32,9 +32,11 @@ export const DRAW_TOOLS: [DrawTool, string, string[]][] = [
   ["position", "Long or short position", ["Click the entry.", "Click the stop: below for a long, above for a short."]],
   ["measure", "Measure", ["Click where to measure from.", "Click where to measure to."]],
 ];
-export const isDrawTool = (t: string): t is DrawTool => DRAW_TOOLS.some(([id]) => id === t);
-export const clicksOf = (t: DrawTool) => DRAW_TOOLS.find(([id]) => id === t)![2].length;
-export const nameOfTool = (t: DrawTool) => DRAW_TOOLS.find(([id]) => id === t)![1];
+/** A price alert is a line like the others, but it is kept with your alerts (../alerts). */
+export const ALL_TOOLS: typeof DRAW_TOOLS = [...DRAW_TOOLS, ["alert", "Price alert", ["Click the price of the alert."]]];
+export const isDrawTool = (t: string): t is DrawTool => ALL_TOOLS.some(([id]) => id === t);
+export const clicksOf = (t: DrawTool) => ALL_TOOLS.find(([id]) => id === t)![2].length;
+export const nameOfTool = (t: DrawTool) => ALL_TOOLS.find(([id]) => id === t)![1];
 const TWO_DAYS: DrawTool[] = ["line", "ray", "channel", "fib"];
 
 export const COLOURS: [string, string][] = [
@@ -124,6 +126,7 @@ export type XY = [number, number];
 export type Shape =
   | { kind: "seg"; a: XY; b: XY; colour: string; dash?: boolean; thin?: boolean }
   | { kind: "area"; pts: XY[]; colour: string; faint?: boolean }
+  | { kind: "bell"; at: XY; colour: string }
   | { kind: "text"; at: XY; text: string; colour: string; anchor: "start" | "middle" | "end"; boxed?: boolean };
 
 /** Where a line from a through b leaves the chart on b's side. */
@@ -172,6 +175,15 @@ export function shapesOf(d: Sketch, s: Scale): Shape[] {
       return [seg(p[0], runOn(p[0], p[1], s.width))];
     case "hline":
       return [seg([0, p[0][1]], [s.width, p[0][1]]), price(p[0][1], d.points[0].price)];
+    case "alert": {
+      const y = p[0][1];
+      const words = d.label.replace("{}", d.points[0].price.toFixed(d.points[0].price >= 1 ? 2 : 4));
+      return [
+        seg([0, y], [s.width, y], { dash: true, thin: true }),
+        { kind: "bell", at: [6, y - 17], colour },
+        ...(words ? [{ kind: "text", at: [23, y - 5], text: words, colour, anchor: "start" } as Shape] : []),
+      ];
+    }
     case "hray":
       return [seg(p[0], [Math.max(s.width, p[0][0]), p[0][1]]), price(p[0][1], d.points[0].price)];
     case "vline":
@@ -247,7 +259,7 @@ export function shapesOf(d: Sketch, s: Scale): Shape[] {
 /** The handles you drag to change a drawing, one per point. */
 export function handlesOf(d: Sketch, s: Scale): XY[] {
   const at = (p: Point): XY => [s.x(s.axis.index(p.time)), s.y(p.price)];
-  if (d.tool === "hline") return [[s.width / 2, s.y(d.points[0].price)]];
+  if (d.tool === "hline" || d.tool === "alert") return [[s.width / 2, s.y(d.points[0].price)]];
   if (d.tool === "vline") return [[at(d.points[0])[0], s.height / 2]];
   return d.points.map(at);
 }
