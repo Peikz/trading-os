@@ -7,7 +7,8 @@ files: an answer (`practice.save_answer`, one append-only file under `data/pract
 and a note edit (`practice.save_note`). The bars after the entry session are never sent for an
 unanswered signal. With "show stock and date" off the chart carries relative days ("day -3")
 and prices with the entry at 100; on, the real dates and dollars rebuilt from the entry date,
-the NYSE calendar and the entry price. Nothing here places an order.
+the NYSE calendar and the entry price. The big-gain shorts are a book of their own (`book=short`):
+own signals, own numbers; its stop is over the entry. Nothing here places an order.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from api.pages import Context
 from api.serialize import records, scalar
 from trading_os import chart_series, practice
 
+BOOK_LABELS = {"long": "Your setups", "short": "Big-gain shorts"}
+Book = Literal["long", "short"]
 POOL_LABELS = {"practice": "Practice 2016-21", "exam": "Exam 2022-26"}
 LINES = ["MA10", "MA20", "MA50", "EMA9", "EMA21"]  # MA200 needs more than the 130 bars
 NAMES = {"MA10": "MA 10", "MA20": "MA 20", "MA50": "MA 50", "EMA9": "EMA 9", "EMA21": "EMA 21"}
@@ -87,18 +90,22 @@ def chart_payload(
     ]  # fmt: skip
     picked = [NAMES[x] for x in lines if x in NAMES]
     at = dict(zip(rels, times, strict=True))
+    short = practice.is_short(row)
+    up = {"position": "belowBar", "shape": "arrowUp"}
+    down = {"position": "aboveBar", "shape": "arrowDown"}
     markers = []
     if 0 in at:
-        markers.append({"time": at[0], "position": "belowBar", "shape": "arrowUp",
-                        "color": "#3fb950", "text": "entry"})  # fmt: skip
+        look = {**down, "color": STOP_COLOUR} if short else {**up, "color": "#3fb950"}
+        markers.append({"time": at[0], **look, "text": "entry"})
     hold = int(row["hold_days"])
     if answered and hold > 0 and hold in at:
-        markers.append({"time": at[hold], "position": "aboveBar", "shape": "arrowDown",
-                        "color": EXIT_COLOUR, "text": "exit"})  # fmt: skip
+        markers.append(
+            {"time": at[hold], **(up if short else down), "color": EXIT_COLOUR, "text": "exit"}
+        )
+    stop = 100.0 + float(row["stop_pct"]) * (1 if short else -1)
     levels = [
         {"name": "entry", "price": float(to_price(100.0)), "colour": ENTRY_COLOUR},
-        {"name": "stop", "price": float(to_price(100.0 - float(row["stop_pct"]))),
-         "colour": STOP_COLOUR},
+        {"name": "stop", "price": float(to_price(stop)), "colour": STOP_COLOUR},
     ]  # fmt: skip
     first = VISIBLE_AFTER_REVEAL if answered else VISIBLE_BEFORE
     start = next((t for r, t in zip(rels, times, strict=True) if r >= -first), times[0])
@@ -123,17 +130,22 @@ def chart_payload(
 
 
 def register(app: FastAPI, ctx: Context) -> None:
-    def signals() -> pd.DataFrame:
-        if not practice.available(ctx.root()):
+    def signals(book: str = "long") -> pd.DataFrame:
+        if book not in practice.books(ctx.root()):
             raise HTTPException(404, "No practice data yet: it is exported to the data repo.")
-        return ctx.table(practice.folder(ctx.root()) / "signals.parquet")
+        return ctx.table(practice.signals_file(ctx.root(), book))
 
-    def row_of(sid: str) -> pd.Series:
-        found = signals()
-        found = found[found["signal_id"] == sid]
-        if found.empty:
-            raise HTTPException(404, "No such signal.")
-        return found.iloc[0]
+    def find(sid: str) -> tuple[str, pd.Series]:
+        """The book a signal is in, and its row."""
+        there = practice.books(ctx.root())
+        if not there:
+            raise HTTPException(404, "No practice data yet: it is exported to the data repo.")
+        for book in there:
+            sig = signals(book)
+            found = sig[sig["signal_id"] == sid]
+            if not found.empty:
+                return book, found.iloc[0]
+        raise HTTPException(404, "No such signal.")
 
     def result_of(row: pd.Series, answers: pd.DataFrame) -> dict | None:
         mine = answers[answers["signal_id"] == row["signal_id"]]
@@ -157,13 +169,15 @@ def register(app: FastAPI, ctx: Context) -> None:
         }
 
     @app.get("/api/practice")
-    def practice_state() -> dict:
-        """Whether the export is there, the pools and each pool's numbers."""
-        if not practice.available(ctx.root()):
-            return {"available": False, "pools": [], "stats": {}, "lines": LINES}
-        sig, answers = signals(), practice.load_answers(ctx.root())
+    def practice_state(book: Book = "long") -> dict:
+        """Whether the export is there, the books, the pools and each pool's numbers in a book."""
+        there = practice.books(ctx.root())
+        if "long" not in there:
+            return {"available": False, "books": [], "pools": [], "stats": {}, "lines": LINES}
+        sig, answers = signals(book), practice.load_answers(ctx.root())
         return {
             "available": True,
+            "books": [{"id": b, "label": BOOK_LABELS[b]} for b in there],
             "pools": [{"id": p, "label": POOL_LABELS[p]} for p in practice.POOLS],
             "choices": list(practice.CHOICES),
             "multiplier": practice.MULTIPLIER,
@@ -172,20 +186,20 @@ def register(app: FastAPI, ctx: Context) -> None:
         }
 
     @app.get("/api/practice/next")
-    def practice_next(pool: Literal["practice", "exam"] = "practice") -> dict:
+    def practice_next(pool: Literal["practice", "exam"] = "practice", book: Book = "long") -> dict:
         """A random signal of the pool you have not answered, or none when it is used up."""
-        sid = practice.next_signal(signals(), practice.load_answers(ctx.root()), pool)
+        sid = practice.next_signal(signals(book), practice.load_answers(ctx.root()), pool)
         return {"signal_id": sid}
 
     @app.get("/api/practice/signal/{sid}")
     def practice_signal(sid: str, shown: bool = False, lines: str = DEFAULT_LINES) -> dict:
         """The card and chart of one signal. Before the answer only the sessions before the
         entry are sent; the ticker and date only when 'shown' is on or the signal is answered."""
-        row = row_of(sid)
+        book, row = find(sid)
         answers = practice.load_answers(ctx.root())
         result = result_of(row, answers)
         answered = result is not None
-        bars = practice.load_bars(ctx.root(), sid)
+        bars = practice.load_bars(ctx.root(), sid, book)
         chart = chart_payload(
             row, bars, answered=answered, shown=shown, lines=[x for x in lines.split(",") if x]
         )
@@ -207,18 +221,20 @@ def register(app: FastAPI, ctx: Context) -> None:
     def practice_answer(a: AnswerIn) -> dict:
         """Save the answer (once per signal and pool: a double click keeps the first) and
         return the result."""
-        sig = signals()
+        book, row = find(a.signal_id)
         try:
-            practice.save_answer(ctx.root(), sig, a.signal_id, a.pool, a.choice, a.note, a.shown)
+            practice.save_answer(
+                ctx.root(), signals(book), a.signal_id, a.pool, a.choice, a.note, a.shown
+            )
         except practice.AlreadyAnswered:
             pass  # the first answer stands
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {"result": result_of(row_of(a.signal_id), practice.load_answers(ctx.root()))}
+        return {"result": result_of(row, practice.load_answers(ctx.root()))}
 
     @app.put("/api/practice/note")
     def practice_note(n: NoteIn) -> dict:
-        row_of(n.signal_id)
+        find(n.signal_id)
         try:
             practice.save_note(ctx.root(), n.signal_id, n.note)
         except ValueError as exc:
@@ -226,9 +242,9 @@ def register(app: FastAPI, ctx: Context) -> None:
         return {"saved": True}
 
     @app.get("/api/practice/answers")
-    def practice_answers() -> list[dict]:
-        """Your answered signals with their notes, newest first."""
-        sig, answers = signals(), practice.load_answers(ctx.root())
+    def practice_answers(book: Book = "long") -> list[dict]:
+        """Your answered signals of a book with their notes, newest first."""
+        sig, answers = signals(book), practice.load_answers(ctx.root())
         if answers.empty:
             return []
         notes = practice.current_notes(ctx.root(), answers)

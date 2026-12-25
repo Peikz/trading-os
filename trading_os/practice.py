@@ -13,6 +13,10 @@ v2 (17 Nov 2026): each answer also records `note` (your words on the signal) and
 be split). A note is edited after the answer by appending to `data/practice/notes/`; old answer
 files without these columns load as note "" and shown False. The dates and prices of a signal
 are rebuilt from `entry_date`, the NYSE calendar and the signal's `price`.
+
+Books (25 Dec 2026): "long" is the export above. "short" is the big-gain short, its own two files
+(`signals_short.parquet`, `bars_short.parquet`) with `side` "short" and `gain_20d_pct`: a stock up
+200 % or more in 20 sessions, sold at the next open. The two are practised and counted apart.
 """
 
 from __future__ import annotations
@@ -27,6 +31,8 @@ from trading_os.clock import _calendar
 from trading_os.store import PARQUET_OPTIONS, unique_stamp
 
 POOLS = ("practice", "exam")
+BOOKS = ("long", "short")
+_SUFFIX = {"long": "", "short": "_short"}
 CHOICES = ("skip", "1", "2", "3")
 # Size of the position as a share of a normal one: skip is no trade.
 MULTIPLIER = {"skip": 0.0, "1": 0.5, "2": 1.0, "3": 1.5}
@@ -57,14 +63,33 @@ def available(data_dir: Path) -> bool:
     ).exists()
 
 
-def load_signals(data_dir: Path) -> pd.DataFrame:
-    return pd.read_parquet(folder(data_dir) / "signals.parquet")
+def signals_file(data_dir: Path, book: str = "long") -> Path:
+    return folder(data_dir) / f"signals{_SUFFIX[book]}.parquet"
 
 
-def load_bars(data_dir: Path, signal_id: str) -> pd.DataFrame:
+def books(data_dir: Path) -> list[str]:
+    """The books whose export is there."""
+    return [
+        b
+        for b in BOOKS
+        if signals_file(data_dir, b).exists()
+        and (folder(data_dir) / f"bars{_SUFFIX[b]}.parquet").exists()
+    ]
+
+
+def load_signals(data_dir: Path, book: str = "long") -> pd.DataFrame:
+    return pd.read_parquet(signals_file(data_dir, book))
+
+
+def is_short(row: pd.Series) -> bool:
+    return row.get("side") == "short"
+
+
+def load_bars(data_dir: Path, signal_id: str, book: str = "long") -> pd.DataFrame:
     """The bars of one signal, oldest first (a filtered read: the file is large)."""
     bars = pd.read_parquet(
-        folder(data_dir) / "bars.parquet", filters=[("signal_id", "==", signal_id)]
+        folder(data_dir) / f"bars{_SUFFIX[book]}.parquet",
+        filters=[("signal_id", "==", signal_id)],
     )
     return bars.sort_values("rel_day").reset_index(drop=True)
 
@@ -270,6 +295,18 @@ def _num(x, fmt: str) -> str:
 def card_facts(row: pd.Series) -> list[tuple[str, str]]:
     """The facts shown on the card, all known at the entry: label and text."""
     dvol = row.get("dollar_vol_20d")
+    if is_short(row):
+        return [
+            ("Setup", str(row["setup_name"])),
+            ("Gain, last 20 days", _num(row.get("gain_20d_pct"), "{:+,.0f} %")),
+            ("Gap at entry", _num(row.get("gap_pct"), "{:+.1f} %")),
+            ("Volume, day before / 50-day avg", _num(row.get("rvol_prev_day"), "{:,.1f}x")),
+            ("Dollar volume, 20-day avg", _num(None if dvol is None else dvol / 1e6, "{:,.1f} M$")),
+            ("Price band", f"${row['price_band']}"),
+            ("ADR (20 days)", _num(row.get("adr_pct"), "{:.1f} %")),
+            ("From 52-week high", _num(row.get("dist_52w_high_pct"), "{:+.1f} %")),
+            ("Stop distance (above)", f"{row['stop_pct']:.1f} %"),
+        ]
     return [
         ("Setup", str(row["setup_name"])),
         ("Grade", str(row["grade"])),

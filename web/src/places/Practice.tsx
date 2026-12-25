@@ -3,7 +3,8 @@
 // size), then the whole trade and what your pick made. Your numbers compare your picks with taking
 // every signal, blind against shown. Answers append to data/practice/answers/ through the same
 // function Streamlit uses; the bars after the entry are never sent before you answer.
-// On a phone the answers are big thumb buttons.
+// On a phone the answers are big thumb buttons. The big-gain shorts are a book of their own: its
+// signals never mix with your setups, and neither do the numbers.
 import { Table } from "../components/Table";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -136,6 +137,7 @@ export function Practice() {
   const [state, setState] = useState<PracticeState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pool, setPool] = useState("practice");
+  const [book, setBook] = useState("long");
   const [shownBy, setShownBy] = useState<Record<string, boolean>>({ practice: true, exam: false });
   const [lines, setLines] = useState<string[]>(DEFAULT_LINES);
   const [sid, setSid] = useState<string | null | undefined>(undefined); // undefined: not picked yet
@@ -152,14 +154,14 @@ export function Practice() {
 
   const reloadNumbers = useCallback(
     () =>
-      Promise.all([api.practice(), api.practiceAnswers()]).then(
+      Promise.all([api.practice(book), api.practiceAnswers(book)]).then(
         ([s, a]) => {
           setState(s);
           setAnswers(a);
         },
         (e: Error) => setError(e.message),
       ),
-    [],
+    [book],
   );
   useEffect(() => {
     reloadNumbers();
@@ -167,12 +169,12 @@ export function Practice() {
 
   // A new signal for the pool
   const next = useCallback(
-    (p: string) => {
+    (p: string, b: string) => {
       setSig(null);
       setNote("");
       setNoteMsg(null);
       setSid(undefined);
-      api.practiceNext(p).then(
+      api.practiceNext(p, b).then(
         (n) => setSid(n.signal_id),
         (e: Error) => setError(e.message),
       );
@@ -180,8 +182,8 @@ export function Practice() {
     [],
   );
   useEffect(() => {
-    if (state?.available) next(pool);
-  }, [state?.available, pool, next]);
+    if (state?.available) next(pool, book);
+  }, [state?.available, pool, book, next]);
 
   // The chart follows the signal, the stock-and-date switch and the indicator lines
   useEffect(() => {
@@ -245,6 +247,17 @@ export function Practice() {
   const stats = state.stats[statsPool];
   const picker = (
     <div className="pr-tools">
+      {(state.books?.length ?? 0) > 1 && (
+        <Segmented
+          label="Signals"
+          options={state.books!.map((b) => [b.id, b.label] as const)}
+          value={book}
+          onPick={(b) => {
+            setBook(b);
+            setReview(null);
+          }}
+        />
+      )}
       <Segmented
         label="Pool"
         options={state.pools.map((p) => [p.id, p.label] as const)}
@@ -292,6 +305,13 @@ export function Practice() {
         went, and check whether your picks beat taking all.
       </p>
       {picker}
+      {book === "short" && (
+        <p className="muted">
+          Stocks up 200 % or more in 20 days, sold short at the next open. Skip means no short; 1, 2 and 3 are the size
+          of the short. The stop is 2 ADR over the entry and the cover comes after 20 days. Results include a borrow fee
+          of 50 % a year; the real fee can be much higher.
+        </p>
+      )}
       {pool === "exam" && (
         <p className="muted">
           Take the exam once you are ready: each signal is answered once and the result counts once. Practice first.
@@ -339,7 +359,7 @@ export function Practice() {
                 <button onClick={() => saveNote(sig.signal_id, note)}>Save note</button>
                 {noteMsg && <span className={noteMsg.startsWith("Error") ? "error" : "ok"}>{noteMsg}</span>}
               </div>
-              <button className="primary block pr-next" onClick={() => next(pool)}>
+              <button className="primary block pr-next" onClick={() => next(pool, book)}>
                 Next
               </button>
             </>
