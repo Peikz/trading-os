@@ -108,6 +108,31 @@ describe("Practice", () => {
     expect(within(card).queryByText("WZQW")).not.toBeInTheDocument();
   });
 
+  it("offers the big-gain shorts as their own set of signals", async () => {
+    const calls = mockApi({
+      "GET /api/practice/answers": [],
+      "GET /api/practice/next": (url: string) => ({ signal_id: url.includes("book=short") ? "s1" : "p1" }),
+      "GET /api/practice/signal/": (url: string) => ({
+        signal_id: url.includes("s1") ? "s1" : "p1", pool: "practice", answered: false, shown: true, ticker: "WZQW",
+        facts: [{ label: "Setup", value: url.includes("s1") ? "short" : "ep_day" }], chart: chart(30, []), result: null,
+      }),
+      "GET /api/practice": {
+        available: true,
+        books: [{ id: "long", label: "Your setups" }, { id: "short", label: "Big-gain shorts" }],
+        pools: [{ id: "practice", label: "Practice 2016-21" }, { id: "exam", label: "Exam 2022-26" }],
+        stats: { practice: stats(0), exam: { ...stats(0), pool: "exam" } },
+        lines: ["MA10"],
+      },
+    });
+    render(<Practice />);
+    await waitFor(() => expect(screen.getByLabelText("Facts known at the entry")).toHaveTextContent("ep_day"));
+    expect(screen.queryByText(/sold short at the next open/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Big-gain shorts"));
+    await waitFor(() => expect(screen.getByLabelText("Facts known at the entry")).toHaveTextContent("short"));
+    expect(screen.getByText(/sold short at the next open/)).toBeInTheDocument();
+    expect(calls.some((c) => c.url.startsWith("/api/practice/answers?book=short"))).toBe(true);
+  });
+
   it("says so when there is no practice export", async () => {
     mockApi({ "GET /api/practice/answers": [], "GET /api/practice": { available: false, pools: [], stats: {}, lines: [] } });
     render(<Practice />);

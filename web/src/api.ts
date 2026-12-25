@@ -568,6 +568,8 @@ export interface PracticeStats {
 
 export interface PracticeState {
   available: boolean;
+  /** Your setups (long) and, when exported, the big-gain shorts: each with its own numbers */
+  books?: { id: string; label: string }[];
   pools: { id: string; label: string }[];
   choices?: string[];
   multiplier?: Record<string, number>;
@@ -1211,8 +1213,9 @@ export const api = {
     post<{ message: string }>("/api/journal/import", { name, data }),
   todayNote: () => request<TodayNote>("/api/journal/daily-notes/today"),
   saveTodayNote: (text: string) => post<TodayNote>("/api/journal/daily-notes/today", { text }, "PUT"),
-  practice: () => request<PracticeState>("/api/practice"),
-  practiceNext: (pool: string) => request<{ signal_id: string | null }>(`/api/practice/next?pool=${enc(pool)}`),
+  practice: (book = "long") => request<PracticeState>(`/api/practice?book=${enc(book)}`),
+  practiceNext: (pool: string, book = "long") =>
+    request<{ signal_id: string | null }>(`/api/practice/next?pool=${enc(pool)}&book=${enc(book)}`),
   practiceSignal: (id: string, shown: boolean, lines: string[]) =>
     request<PracticeSignal>(
       `/api/practice/signal/${enc(id)}?${new URLSearchParams({ shown: String(shown), lines: lines.join(",") })}`,
@@ -1221,7 +1224,7 @@ export const api = {
     post<{ result: PracticeResult }>("/api/practice/answer", body),
   practiceNote: (signal_id: string, note: string) =>
     post<{ saved: boolean }>("/api/practice/note", { signal_id, note }, "PUT"),
-  practiceAnswers: () => request<PracticeAnswered[]>("/api/practice/answers"),
+  practiceAnswers: (book = "long") => request<PracticeAnswered[]>(`/api/practice/answers?book=${enc(book)}`),
   dailyNotes: (tag: string, days: number) =>
     request<DailyNotes>(`/api/journal/daily-notes?${new URLSearchParams({ ...(tag ? { tag } : {}), days: String(days) })}`),
   addDailyNote: (body: { text: string; day: string; tags: string }) =>

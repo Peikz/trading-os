@@ -156,3 +156,44 @@ def test_blind_dates_keep_the_bars_in_order():
     rels = list(range(-130, 64))
     days = np.busday_offset("2000-01-03", [r + 400 for r in rels])
     assert all(a < b for a, b in zip(days, days[1:], strict=False))
+
+
+def export_shorts(data_dir) -> None:
+    """The big-gain shorts beside the long export: one made-up practice signal."""
+    folder = practice.folder(data_dir)
+    row = {"signal_id": "s1", "pool": "practice", "ticker": B, "setup_name": "short",
+           "grade": "none", "net_r": 1.5, "entry_date": pd.Timestamp(ENTRY), "hold_days": 5,
+           "price": 20.0, "stop_pct": 30.0, "price_band": "10-30", "adr_pct": 15.0,
+           "side": "short", "gain_20d_pct": 250.0}  # fmt: skip
+    pd.DataFrame([row]).to_parquet(folder / "signals_short.parquet")
+    pd.DataFrame(
+        [{"signal_id": "s1", "rel_day": rel, "open": 100.0, "high": 101.0, "low": 99.0,
+          "close": 100.0, "volume": 1.0} for rel in range(-30, 8)]
+    ).to_parquet(folder / "bars_short.parquet")  # fmt: skip
+
+
+def test_practice_shorts_are_a_book_of_their_own(data, client):  # noqa: F811
+    export_practice(data)
+    assert [b["id"] for b in client.get("/api/practice").json()["books"]] == ["long"]
+    assert client.get("/api/practice?book=short").status_code == 404
+    export_shorts(data)
+    state = client.get("/api/practice?book=short").json()
+    assert [b["id"] for b in state["books"]] == ["long", "short"]
+    assert state["stats"]["practice"]["pool_size"] == 1
+    assert state["stats"]["exam"]["pool_size"] == 0
+    assert client.get("/api/practice/next?pool=practice").json() == {"signal_id": "p1"}
+    assert client.get("/api/practice/next?pool=practice&book=short").json() == {"signal_id": "s1"}
+    sig = client.get("/api/practice/signal/s1").json()
+    assert {"label": "Gain, last 20 days", "value": "+250 %"} in sig["facts"]
+    assert sig["ticker"] is None and len(sig["chart"]["candles"]) == 30
+    # the stop is over the entry: 100 + 30 %
+    assert [x["price"] for x in sig["chart"]["levels"]] == [100.0, 130.0]
+    body = {"signal_id": "s1", "pool": "practice", "choice": "3"}
+    assert client.post("/api/practice/answer", json=body).json()["result"]["pick_r"] == 2.25
+    marks = client.get("/api/practice/signal/s1").json()["chart"]["markers"]
+    assert [(m["text"], m["shape"]) for m in marks] == [("entry", "arrowDown"), ("exit", "arrowUp")]
+    # the answer counts in its own book only
+    assert client.get("/api/practice").json()["stats"]["practice"]["answered"] == 0
+    assert client.get("/api/practice/answers").json() == []
+    assert client.get("/api/practice?book=short").json()["stats"]["practice"]["answered"] == 1
+    assert client.get("/api/practice/answers?book=short").json()[0]["signal_id"] == "s1"
