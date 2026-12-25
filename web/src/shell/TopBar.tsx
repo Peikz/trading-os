@@ -5,9 +5,9 @@
 import { useEffect, useState } from "react";
 import { api, type Market, type Status } from "../api";
 import { deltaColour } from "../format";
-import { hrefFor, MAIN_PLACES, PLACES, type Place, TABS } from "../routes";
+import { homePlace, hrefFor, MAIN_PLACES, PLACES, type Place, TABS } from "../routes";
 import { Icon } from "../ui/Icon";
-import { usePopover } from "../ui/kit";
+import { PHONE, useMedia, usePopover } from "../ui/kit";
 import { chartHref, useActive } from "./active";
 import { useArrowKeys, useManualRuns } from "./prefs";
 import { ago, type Sync } from "./useSync";
@@ -22,9 +22,10 @@ export function TopBar({
   onSearch: () => void;
 }) {
   const active = useActive();
+  const phone = useMedia(PHONE);
   return (
     <header className="top">
-      <a className="logo" href={chartHref(active)} aria-label="Trading OS, Chart">
+      <a className="logo" href={phone ? hrefFor(homePlace()) : chartHref(active)} aria-label={`Trading OS, ${phone ? "Watchlists" : "Chart"}`}>
         <span className="logo-mark" aria-hidden="true">
           <Icon name="market" size={15} />
         </span>

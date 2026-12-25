@@ -77,3 +77,32 @@ test("Positions: a card per open position with its stop", async ({ page, request
   await expect(page.locator(".ws-bar .ticker")).toHaveText(first.ticker);
   await page.waitForLoadState("networkidle");
 });
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test("it opens on the watchlists, with the alerts one tap away", async ({ page }) => {
+    await page.goto("/");
+    await expect(page).toHaveTitle(/^Watchlists/);
+    const tabs = page.getByRole("navigation", { name: "Places (phone)" });
+    await expect(tabs.getByRole("link").first()).toHaveAttribute("aria-current", "page");
+    await expect(page.locator(".plist li").first()).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await page.screenshot({ path: "test-results/phone-lists.png" });
+
+    await tabs.getByRole("link", { name: "Alerts" }).tap();
+    await expect(tabs.getByRole("link", { name: "Alerts" })).toHaveAttribute("aria-current", "page");
+    await expect(tabs.getByRole("link", { name: "Lists" })).not.toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("button", { name: "Add alert" })).toBeVisible();
+    await expect(page.getByText("None fired today.").or(page.getByText(/^Fired today/))).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await page.screenshot({ path: "test-results/phone-alerts.png" });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+
+    // A list's chip, and the Lists tab, lead back
+    await page.getByRole("group", { name: "Lists" }).getByRole("button", { name: /^BO-Watch/ }).tap();
+    await expect(page.getByRole("heading", { name: "BO-Watch" })).toBeVisible();
+    await tabs.getByRole("link", { name: "Alerts" }).tap();
+    await tabs.getByRole("link", { name: "Lists" }).tap();
+    await expect(page.getByRole("button", { name: "Add alert" })).toHaveCount(0);
+  });
+});

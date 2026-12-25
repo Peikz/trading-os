@@ -61,7 +61,7 @@ export function AddToList({ name, onAdded }: { name: string; onAdded: (name: str
   );
 }
 
-export function PriceAlerts() {
+export function PriceAlerts({ firedFirst = false }: { firedFirst?: boolean }) {
   const [data, setData] = useState<Alerts | null>(null);
   const [ticker, setTicker] = useState("");
   const [level, setLevel] = useState("");
@@ -104,8 +104,21 @@ export function PriceAlerts() {
       (e: Error) => setMessage(`Error: ${e.message}`),
     );
 
+  // What fired today: under your alerts, or (on a phone) before everything else
+  const fired = data && data.fired.length > 0 && (
+        <>
+          <b>Fired today ({data.fired.length})</b>
+          <Table
+            label="Fired today"
+            columns={["fired_ts", "kind", "ticker", "level", "price", "note"]}
+            rows={data.fired}
+          />
+        </>
+      );
+
   return (
     <section>
+      {firedFirst && data && (fired || <p className="muted">None fired today.</p>)}
       <p className="muted">
         The alert watcher checks every minute of the New York session and pushes once when a
         price is hit: your alerts below, last close's BO-Watch and MA-surf pivots, and your open
@@ -168,16 +181,7 @@ export function PriceAlerts() {
         />
         </>
       )}
-      {data && data.fired.length > 0 && (
-        <>
-          <b>Fired today ({data.fired.length})</b>
-          <Table
-            label="Fired today"
-            columns={["fired_ts", "kind", "ticker", "level", "price", "note"]}
-            rows={data.fired}
-          />
-        </>
-      )}
+      {!firedFirst && fired}
     </section>
   );
 }

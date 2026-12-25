@@ -441,6 +441,8 @@ address in Safari (Share → Add to Home Screen for one tap). The PC has to be o
 
 To have it without the PC: [SERVER.md](SERVER.md) moves the dashboard to a small cloud server (about €5 a month), private to your devices the same way, updating and restarting itself.
 
+On a phone the React dashboard opens on your watchlists (25 Dec 2026), and the bottom bar starts with **Lists** and **Alerts** (what fired today first, then your price alerts), then Today, Chart, Screener and More. A push still opens Today. On the PC it opens on the Chart.
+
 The React dashboard (Nov 2026) has its own server kit in [deploy/DEPLOY.md](../deploy/DEPLOY.md):
 Docker Compose with Caddy and Tailscale as the only way in. It has the same pages, grouped into
 five places with tabs: **Today** (to act on, your positions, your watchlist, and the plan card:
