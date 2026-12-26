@@ -1,33 +1,9 @@
 // The Chart's lower panels (trading_os/chart_view.py): typed-in trend lines (the stock's notes are
 // the Notes tab, places/chart/NotesTab.tsx)
-// and anchored VWAPs with the saved marks, and minute bars (study days, or live from Alpaca
-// when the server has its keys). They sit in the Chart workspace's bottom panel
+// and anchored VWAPs with the saved marks. They sit in the Chart workspace's bottom panel
 // (places/ChartWorkspace.tsx), which owns the chart itself.
-import { useEffect, useMemo, useState } from "react";
-import { api, type ChartData, type Intraday, type IntradayDays } from "../api";
-import { IntradayChart } from "../components/IntradayChart";
-
-export function Pills({
-  label,
-  value,
-  options,
-  onPick,
-}: {
-  label: string;
-  value: string;
-  options: string[][];
-  onPick: (v: string) => void;
-}) {
-  return (
-    <div className="seg" role="group" aria-label={label}>
-      {options.map(([v, text]) => (
-        <button key={v} className={value === v ? "on" : ""} onClick={() => onPick(v)}>
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
+import { useMemo, useState } from "react";
+import { api, type ChartData } from "../api";
 
 export function TypeIn({
   ticker,
@@ -101,67 +77,6 @@ export function TypeIn({
             </button>
           </div>
         </div>
-      )}
-    </section>
-  );
-}
-
-export function IntradaySection({ ticker }: { ticker: string }) {
-  const [on, setOn] = useState(false);
-  const [days, setDays] = useState<IntradayDays | null>(null);
-  const [source, setSource] = useState<"live" | "study">("live");
-  const [day, setDay] = useState("");
-  const [every, setEvery] = useState(5);
-  const [data, setData] = useState<Intraday | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!on) return;
-    api.intradayDays(ticker).then(setDays, (e: Error) => setError(e.message));
-  }, [on, ticker]);
-  const choices = days ? (source === "live" ? days.live_sessions : days.study_days) : [];
-  const picked = choices.includes(day) ? day : (choices[0] ?? "");
-  useEffect(() => {
-    setData(null);
-    setError(null);
-    if (!on || !picked || (source === "live" && !days?.live)) return;
-    api.intraday(ticker, picked, every, source).then(setData, (e: Error) => setError(e.message));
-  }, [on, ticker, picked, every, source, days]);
-
-  return (
-    <section>
-      <label className="check">
-        <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />
-        Intraday (minute bars)
-      </label>
-      {on && days && (
-        <>
-          <div className="row">
-            <Pills label="Minute bars" value={source} options={[["live", "Live (Alpaca)"], ["study", "Study days"]]} onPick={(v) => setSource(v as "live" | "study")} />
-            {choices.length > 0 && (
-              <select aria-label="Day" value={picked} onChange={(e) => setDay(e.target.value)}>
-                {choices.map((d) => <option key={d}>{d}</option>)}
-              </select>
-            )}
-            <Pills label="Candle" value={String(every)} options={[["1", "1 min"], ["5", "5 min"], ["15", "15 min"]]} onPick={(v) => setEvery(Number(v))} />
-          </div>
-          {source === "live" && !days.live && <p className="muted">{days.no_keys}</p>}
-          {source === "study" && !days.study_days.length && (
-            <p className="muted">
-              No minute bars for this stock here. They exist for days a strategy could have
-              traded it (the minute study's data).
-            </p>
-          )}
-          {error && <p className="error">{error}</p>}
-          {data && <IntradayChart data={data} />}
-          {data && (
-            <p className="muted">
-              VWAP from the 09:30 open; pre- and post-market faded.
-              {source === "live" &&
-                " Alpaca's IEX feed: real-time prices, but its volume is a small part of the market's. Lines: the pivot, stops and plan entry, and the prior close. ▼ 10:30 marks the EP entry time."}
-            </p>
-          )}
-        </>
       )}
     </section>
   );

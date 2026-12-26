@@ -41,8 +41,8 @@ test("daily, weekly and monthly bars", async ({ page }) => {
   expect(counts.Weekly).toBeLessThan(110);
   expect(counts.Monthly).toBeGreaterThanOrEqual(24);
   expect(counts.Monthly).toBeLessThanOrEqual(26);
-  // The drawing tools are for the daily bars only
-  await expect(page.getByRole("group", { name: "Tools" }).getByRole("button")).toHaveCount(16); // with Replay
+  // The drawing tools are for the daily and minute bars
+  await expect(page.getByRole("group", { name: "Tools" }).getByRole("button")).toHaveCount(17); // with Replay and TV
   await bars.getByRole("button", { name: "W", exact: true }).click();
   await expect(page.getByRole("group", { name: "Tools" })).toHaveCount(0);
 });

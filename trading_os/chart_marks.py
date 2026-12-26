@@ -4,12 +4,12 @@ add and remove is a new row; a mark is current while its latest event is an add,
 that event says (a drawing that was changed is added again under its own id).
 
 The Chart's other drawing tools (24 Dec 2026) are marks of kind "shape": the tool's name and its
-points as JSON. A trend line stays a mark of kind "line", so everything that reads lines works.
+points as JSON. A trend line stays a mark of kind "line", so everything that reads lines works;
+one drawn on minute bars (27 Dec 2026) has times as well as days, so it is a shape too.
 """
 
 from __future__ import annotations
 
-import datetime as dt
 import hashlib
 import json
 import re
@@ -18,7 +18,7 @@ from pathlib import Path
 import pandas as pd
 
 from trading_os.journal import normalize_ticker
-from trading_os.store import PARQUET_OPTIONS, unique_stamp
+from trading_os.store import unique_stamp, write_whole
 
 COLUMNS = [
     "mark_id",
@@ -61,7 +61,7 @@ def _write(data_dir: Path, row: dict) -> None:
     out = folder(data_dir)
     out.mkdir(parents=True, exist_ok=True)
     frame = pd.DataFrame([row], columns=COLUMNS)
-    frame.to_parquet(out / f"{row['saved_ts']:%Y%m%dT%H%M%S%f}.parquet", **PARQUET_OPTIONS)
+    write_whole(frame, out / f"{row['saved_ts']:%Y%m%dT%H%M%S%f}.parquet")
 
 
 def _new_id(*parts) -> str:
@@ -136,7 +136,7 @@ def save_drawing(
     ticker: str,
     mark_id: str,
     tool: str,
-    points: list[tuple[dt.date, float]],
+    points: list[tuple[str, float]],
     colour: str | None = None,
     extend: bool = False,
     label: str = "",
@@ -153,7 +153,7 @@ def save_drawing(
     if not all(0 < float(price) < float("inf") for _, price in points):
         raise ValueError("A drawing needs prices above 0.")
     if tool in NEED_TWO_DAYS and points[0][0] == points[1][0]:
-        raise ValueError(f"A {TOOLS[tool][0].lower()} needs two different days.")
+        raise ValueError(f"A {TOOLS[tool][0].lower()} needs two different bars.")
     if colour is not None and not re.fullmatch(r"#[0-9a-f]{6}", colour):
         raise ValueError("Not a colour.")
     ticker = normalize_ticker(ticker)
@@ -170,8 +170,9 @@ def save_drawing(
         "colour": colour,
         "saved_ts": unique_stamp(),
     }
-    if tool == "line":
+    if tool == "line" and all(len(f"{day}") == 10 for day, _ in points):
         (x0, y0), (x1, y1) = points
+        x0, x1 = pd.Timestamp(x0).date(), pd.Timestamp(x1).date()
         row |= {"kind": "line", "x0": x0, "y0": float(y0), "x1": x1, "y1": float(y1)}
     else:
         row |= {

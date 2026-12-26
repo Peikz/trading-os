@@ -75,6 +75,8 @@ export const CHART_FORMULA_KEY = "chart-formula";
 /** What the Chart shows under the price, the second chart, and which side panels are open. */
 export const CHART_PANES_KEY = "chart-panes";
 export const CHART_SECOND_KEY = "chart-second";
+/** Equal steps on the price scale are equal percentages. */
+export const CHART_LOG_KEY = "chart-log";
 export const CHART_SIDES_KEY = "chart-sides";
 /** The colour the next drawing gets, and whether points snap to a bar's open, high, low or close. */
 export const DRAW_COLOUR_KEY = "draw-colour";

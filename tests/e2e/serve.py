@@ -7,7 +7,8 @@ the way Caddy serves them on the server (deploy/Caddyfile).
 Like the server image (deploy/api.Dockerfile), the scans config is a read-only copy outside a
 git checkout, so the Scans page is view-only. Offline: release files come only from the
 fixture's cache folder (no `gh` call), the Screener's live data and the Market page's live
-sectors are off, and Alpaca keys are removed from the environment.
+sectors are off, and Alpaca keys are removed from the environment. `--live`: live prices from a
+stand-in (`fake_alpaca.py`), for the live chart's tests.
 """
 
 from __future__ import annotations
@@ -80,7 +81,7 @@ def view_only_config(folder: Path) -> Path:
     return path
 
 
-def make_app(out: Path):
+def make_app(out: Path, live: bool = False):
     from fastapi.staticfiles import StaticFiles
 
     from tests.e2e import make_repo
@@ -91,6 +92,18 @@ def make_app(out: Path):
     root, cache = make_repo.build(out)
     offline(cache)
     config = view_only_config(out / "image")
+
+    if live:  # after the last run's session, with a stand-in for Alpaca
+        import datetime as dt
+
+        from tests.e2e import fake_alpaca
+        from trading_os import clock, dashboard
+        from trading_os.config import load_config
+
+        schedule = load_config(config).schedule
+        last = max(r.session for r in dashboard.list_runs(root))
+        ahead = clock.sessions_after(schedule, last, 1, last + dt.timedelta(days=14))
+        fake_alpaca.install(ahead[0], schedule)
 
     from api.main import create_app
 
@@ -106,6 +119,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--out", type=Path, help="where to write the repo (default: a temp dir)")
+    parser.add_argument("--live", action="store_true", help="live prices from a stand-in")
     args = parser.parse_args()
     out = (args.out or Path(tempfile.mkdtemp(prefix="trading-os-e2e-"))).resolve()
     # Pull latest / Save & push run git in the data folder: never inside this checkout
@@ -116,7 +130,7 @@ def main() -> None:
             with contextlib.suppress(FileNotFoundError):
                 (out / "image" / "config" / name).chmod(0o644)
         shutil.rmtree(out / "image")
-    app = make_app(out)
+    app = make_app(out, args.live)
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
 
 

@@ -10,8 +10,9 @@ import { Icon } from "../../ui/Icon";
 /** The bar a day belongs to: the last one that starts on or before it (a weekend, a weekly bar). */
 export function barOf(candles: Pick<Candle, "time">[], day: string): string | null {
   let found: string | null = null;
+  const until = (candles[0]?.time.length ?? 0) > 10 ? `${day.slice(0, 10)}T09:30` : day; // minute bars: the day's open
   for (const c of candles) {
-    if (c.time > day) break;
+    if (c.time > until) break;
     found = c.time;
   }
   return found;

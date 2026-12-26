@@ -3,7 +3,7 @@
 // it looks like in pixels, and what a click hits. DrawingLayer.tsx draws and handles the mouse.
 
 export interface Point {
-  time: string; // YYYY-MM-DD, also a day after the last bar
+  time: string; // YYYY-MM-DD, also a day after the last bar; on minute bars YYYY-MM-DDTHH:MM, New York
   price: number;
 }
 export type SavedTool = "line" | "ray" | "hline" | "hray" | "vline" | "channel" | "rect" | "fib" | "position" | "alert";
@@ -76,7 +76,59 @@ export interface Axis {
   time: (index: number) => string;
   last: number;
 }
+export const MINUTES: Record<string, number> = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60 };
+const OPEN = 570; // 09:30
+const timed = (t: string) => t.length > 10;
+/** A drawing made on minute bars within one day has no width on the daily ones: not shown there. */
+export const visibleOn = (d: Sketch, timeframe: string) =>
+  timeframe in MINUTES || d.points.length < 2 || !d.points.some((p) => timed(p.time)) || new Set(d.points.map((p) => p.time.slice(0, 10))).size > 1;
+
+/** Weekdays since a Monday long ago, and back. */
+const weekdayNo = (day: number) => Math.floor((day + 3) / 7) * 5 + Math.min((((day + 3) % 7) + 7) % 7, 5);
+const dayOfNo = (n: number) => Math.floor(n / 5) * 7 + (n - Math.floor(n / 5) * 5) - 3;
+
+/** Minute bars: past the last bar (or before the first) it counts on in whole trading days. */
+function minuteAxis(times: string[], step: number): Axis {
+  const last = times.length - 1;
+  const outside = times.some((t) => t.slice(11) < "09:30" || t.slice(11) >= "16:00");
+  const lo = outside ? Math.floor((240 - OPEN) / step) : 0;
+  const perDay = Math.ceil(((outside ? 1200 : 960) - OPEN) / step) - lo;
+  const slot = (t: string) => {
+    const at = Math.floor((Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)) - OPEN) / step) - lo;
+    return weekdayNo(ms(t.slice(0, 10)) / DAY) * perDay + Math.max(0, Math.min(perDay - 1, at));
+  };
+  const timeOf = (n: number) => {
+    const no = Math.floor(n / perDay);
+    const minute = Math.max(0, OPEN + (lo + n - no * perDay) * step);
+    return new Date(dayOfNo(no) * DAY + minute * 60_000).toISOString().slice(0, 16);
+  };
+  const [s0, s1] = [slot(times[0]), slot(times[last])];
+  return {
+    last,
+    index: (time) => {
+      const t = timed(time) ? time : `${time}T09:30`; // a day from the daily bars: its open
+      if (t > times[last]) return last + Math.max(0, slot(t) - s1);
+      if (t < times[0]) return Math.min(0, slot(t) - s0);
+      return onOrBefore(times, t);
+    },
+    time: (i) => (i > last ? timeOf(s1 + i - last) : i < 0 ? timeOf(s0 + i) : times[i]),
+  };
+}
+
+/** The last of `times` that is not after `t`. */
+function onOrBefore(times: string[], t: string): number {
+  let lo = 0;
+  let hi = times.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (times[mid] <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
 export function axisOf(times: string[], timeframe: string): Axis {
+  if (timeframe in MINUTES) return minuteAxis(times, MINUTES[timeframe]);
   const last = times.length - 1;
   const [t0, t1] = [ms(times[0]), ms(times[last])];
   const between = (a: number, b: number) =>
@@ -97,17 +149,11 @@ export function axisOf(times: string[], timeframe: string): Axis {
   return {
     last,
     index: (time) => {
-      const t = ms(time);
+      const day = time.slice(0, 10); // a point drawn on minute bars is on its day
+      const t = ms(day);
       if (t > t1) return last + between(t1, t);
       if (t < t0) return -between(t, t0);
-      let lo = 0;
-      let hi = last;
-      while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1;
-        if (times[mid] <= time) lo = mid;
-        else hi = mid - 1;
-      }
-      return lo;
+      return onOrBefore(times, day);
     },
     time: (i) => (i > last ? iso(step(t1, i - last)) : i < 0 ? iso(step(t0, i)) : times[i]),
   };
@@ -189,7 +235,7 @@ export function shapesOf(d: Sketch, s: Scale): Shape[] {
     case "vline":
       return [
         seg([p[0][0], 0], [p[0][0], s.height]),
-        { kind: "text", at: [p[0][0] + 5, s.height - 8], text: d.points[0].time, colour, anchor: "start" },
+        { kind: "text", at: [p[0][0] + 5, s.height - 8], text: d.points[0].time.replace("T", " "), colour, anchor: "start" },
       ];
     case "channel": {
       const gap = channelGap(d, s.axis);

@@ -22,7 +22,7 @@ import pandas as pd
 from trading_os import clock
 from trading_os import conviction as conviction_of
 from trading_os.journal import normalize_ticker
-from trading_os.store import PARQUET_OPTIONS, unique_stamp
+from trading_os.store import unique_stamp, write_whole
 
 COLUMNS = [
     "plan_id",
@@ -74,7 +74,7 @@ def _write(data_dir: Path, row: dict[str, Any]) -> Path:
     path = out / f"{row['saved_ts']:%Y%m%dT%H%M%S%f}_{row['action']}.parquet"
     frame = pd.DataFrame([row], columns=COLUMNS)
     frame["conviction"] = pd.to_numeric(frame["conviction"], errors="coerce").astype("Int64")
-    frame.to_parquet(path, **PARQUET_OPTIONS)
+    write_whole(frame, path)
     return path
 
 

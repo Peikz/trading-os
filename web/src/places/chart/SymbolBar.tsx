@@ -2,20 +2,21 @@
 // the Indicators and Lines popovers, and "Today's hits · 3 of 9". On a phone it becomes a
 // header line (‹ ticker last change ›) with the details under it; D/W/M, Indicators and Lines
 // move to the tools row under the chart (ToolsRow).
-import type { ChartData, ChartListRow, ChartQuery } from "../../api";
+import { useState } from "react";
+import type { ChartData, ChartListRow, ChartQuery, LiveQuotes } from "../../api";
 import { GradeBadge } from "../../components/Card";
 import { FormulaMenu } from "../../components/FormulaMenu";
 import { type Tool } from "../../components/DrawChart";
 import { LAST_FORMULA_KEY, MAX_PANES, readPref } from "../../shell/prefs";
-import { DRAW_TOOLS } from "../../drawings/model";
+import { DRAW_TOOLS, MINUTES } from "../../drawings/model";
 import { nameOf, useNames } from "../../shell/symbols";
 import { Icon } from "../../ui/Icon";
 import { Segmented, usePopover } from "../../ui/kit";
 import { WatchButton } from "../today/WatchNote";
+import { Frames } from "./Frames";
 
 export const LINES = ["MA10", "MA20", "MA50", "MA200", "EMA9", "EMA21"];
 const SPANS = ["3M", "6M", "1Y", "2Y", "All"];
-const FRAMES = [["Daily", "D"], ["Weekly", "W"], ["Monthly", "M"]] as const;
 const TOOLS: [Tool, string, string][] = [
   ["none", "pan", "Pan, and select a drawing"],
   ...DRAW_TOOLS.map(([id, name]): [Tool, string, string] => [id, id, name]),
@@ -36,18 +37,27 @@ const PANES: [string, string][] = [
 
 const pct = (x: number | null) => (x === null ? "" : `${x >= 0 ? "+" : ""}${x.toFixed(2)}%`);
 
-/** Last and % change: the list's snapshot numbers, else the chart's last two bars. */
-export function quote(row: ChartListRow | undefined, data: ChartData | null, symbol: string) {
+type Now = LiveQuotes["quotes"][string];
+/** Last and % change: the last trade, else the list's snapshot numbers, else the chart's last two bars. */
+export function quote(row: ChartListRow | undefined, data: ChartData | null, symbol: string, now?: Now) {
+  if (now && (now.chg_pct !== null || !row)) return { last: now.last, chg: now.chg_pct };
   if (row && row.last !== null) return { last: row.last, chg: row.chg_pct };
   const c = data && data.ticker === symbol ? data.candles : [];
   if (c.length === 0) return { last: null, chg: null };
   const last = c[c.length - 1].close;
+  if (data!.timeframe in MINUTES) {
+    const before = data!.levels.find((l) => l.name === "prior close")?.price;
+    return { last, chg: before ? (last / before - 1) * 100 : null };
+  }
   return { last, chg: c.length > 1 ? (last / c[c.length - 2].close - 1) * 100 : null };
 }
 
 export interface BarProps {
   symbol: string;
   row: ChartListRow | undefined;
+  /** The stock's last trade while there is trading, and the state of the session. */
+  now?: Now;
+  live: LiveQuotes | null;
   data: ChartData | null;
   q: ChartQuery;
   setQ: (f: (q: ChartQuery) => ChartQuery) => void;
@@ -127,15 +137,36 @@ function Lines({ data, q, setQ }: Pick<BarProps, "data" | "q" | "setQ">) {
       </button>
       {open && (
         <div className="popover left" role="dialog" aria-label="Lines">
-          <h4>Show</h4>
-          <Segmented label="Show" options={SPANS} value={q.span} onPick={(v) => setQ((x) => ({ ...x, span: v }))} />
-          <h4>History</h4>
-          <Segmented
-            label="History"
-            options={[["2y", "2 years"], ["10y", "10 years"]] as const}
-            value={q.period as "2y" | "10y"}
-            onPick={(v) => setQ((x) => ({ ...x, period: v }))}
-          />
+          {q.timeframe in MINUTES ? (
+            <>
+              <label className="check">
+                <input type="checkbox" checked={q.ext !== false} onChange={(e) => setQ((x) => ({ ...x, ext: e.target.checked }))} />
+                Pre-market and after hours
+              </label>
+              <h4>Last day shown</h4>
+              <div className="row">
+                <input type="date" aria-label="Last day shown" value={q.day ?? ""} onChange={(e) => setQ((x) => ({ ...x, day: e.target.value || undefined }))} />
+                {q.day && (
+                  <button type="button" onClick={() => setQ((x) => ({ ...x, day: undefined }))}>
+                    Newest
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <h4>Show</h4>
+              <Segmented label="Show" options={SPANS} value={q.span} onPick={(v) => setQ((x) => ({ ...x, span: v }))} />
+              <h4>History</h4>
+              <Segmented
+                label="History"
+                options={[["2y", "2 years"], ["10y", "10 years"]] as const}
+                value={q.period as "2y" | "10y"}
+                onPick={(v) => setQ((x) => ({ ...x, period: v }))}
+              />
+            </>
+          )}
+          <Compare q={q} setQ={setQ} />
           {data && Object.keys(data.quick_anchors).length > 0 && (
             <>
               <h4>Anchored VWAP from</h4>
@@ -152,6 +183,42 @@ function Lines({ data, q, setQ }: Pick<BarProps, "data" | "q" | "setQ">) {
       )}
     </div>
   );
+}
+
+/** Another stock on the same chart, from the same start. */
+function Compare({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
+  const [text, setText] = useState("");
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const other = text.trim().toUpperCase();
+        if (other) setQ((x) => ({ ...x, compare: other }));
+        setText("");
+      }}
+    >
+      <h4>Compare with</h4>
+      <div className="row">
+        <input aria-label="Compare with a stock" placeholder={q.compare ?? "Ticker, e.g. QQQ"} value={text} onChange={(e) => setText(e.target.value)} />
+        <button type="submit" disabled={!text.trim()}>
+          Compare
+        </button>
+        {q.compare && (
+          <button type="button" onClick={() => setQ((x) => ({ ...x, compare: undefined }))}>
+            Remove {q.compare}
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+const SESSION = { pre: "Pre-market", regular: "Live", post: "After hours", closed: "" };
+/** A dot beside the price while it is the last trade and not the last close. */
+function LiveDot({ now, live }: Pick<BarProps, "now" | "live">) {
+  if (!now || !live) return null;
+  const text = `${SESSION[live.state]}: the last trade at ${live.at} New York (Alpaca's IEX feed)`;
+  return <i className={`live-dot ${live.state}`} role="img" aria-label={text} title={text} />;
 }
 
 /** Dots over the bars where your own formula was true. */
@@ -222,12 +289,12 @@ export function ShowChips({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
   );
 }
 
-/** Swap our chart for TradingView's and back. */
-function TvButton({ tv, onTv }: Pick<BarProps, "tv" | "onTv">) {
+/** Swap our chart for TradingView's and back: only until live prices are set up here. */
+function TvButton({ tv, onTv, rail = false }: Pick<BarProps, "tv" | "onTv"> & { rail?: boolean }) {
   return (
     <button
       type="button"
-      className="chip-toggle"
+      className={rail ? "rail-replay" : "chip-toggle"}
       aria-label="TradingView chart"
       aria-pressed={tv}
       title={tv ? "Back to our chart, with your levels, trades and comments" : "Show TradingView's own chart here (without your levels, trades and comments)"}
@@ -246,17 +313,6 @@ function ReplayButton({ replay, onReplay, rail = false }: Pick<BarProps, "replay
       {rail && <Icon name="replay" size={18} />}
       Replay
     </button>
-  );
-}
-
-export function Frames({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
-  return (
-    <Segmented
-      label="Bars"
-      options={FRAMES.map(([v, text]) => [v, text] as const)}
-      value={q.timeframe as "Daily"}
-      onPick={(v) => setQ((x) => ({ ...x, timeframe: v }))}
-    />
   );
 }
 
@@ -279,7 +335,7 @@ function TickerSearch({ symbol }: { symbol: string }) {
 
 export function SymbolBar(p: BarProps) {
   const replaying = p.replay === "on"; // today's lists, their numbers and TradingView's chart are put away
-  const { last, chg } = quote(p.row, p.data, p.symbol);
+  const { last, chg } = quote(p.row, p.data, p.symbol, p.now);
   useNames();
   const name = nameOf(p.symbol);
   const dir = chg === null ? "" : chg >= 0 ? "up" : "down";
@@ -303,12 +359,13 @@ export function SymbolBar(p: BarProps) {
       {p.row?.grade && <GradeBadge grade={p.row.grade} />}
       <span className="num price">{last === null ? "" : last.toFixed(2)}</span>
       <span className={`num chg ${dir}`}>{pct(chg)}</span>
+        <LiveDot now={p.now} live={p.live} />
       <span className="bar-meta">
         {p.row?.setup}
         {p.row?.rvol != null && <span className="num"> · RVOL {p.row.rvol.toFixed(1)}</span>}
       </span>
       <span className="bar-controls">
-        <Frames q={p.q} setQ={p.setQ} />
+        <Frames value={p.q.timeframe} onPick={(timeframe) => p.setQ((x) => ({ ...x, timeframe }))} minutes={!replaying} />
         {!p.tv && (
           <>
             <Indicators q={p.q} setQ={p.setQ} />
@@ -317,7 +374,6 @@ export function SymbolBar(p: BarProps) {
             <ShowChips q={p.q} setQ={p.setQ} />
           </>
         )}
-        {!replaying && <TvButton tv={p.tv} onTv={p.onTv} />}
       </span>
       <span className="grow" />
       {!replaying && (
@@ -344,7 +400,7 @@ export function SymbolBar(p: BarProps) {
 
 /** The phone's header: ‹ ticker last change › and a line of facts under it. */
 export function PhoneHeader(p: BarProps) {
-  const { last, chg } = quote(p.row, p.data, p.symbol);
+  const { last, chg } = quote(p.row, p.data, p.symbol, p.now);
   useNames();
   const name = nameOf(p.symbol);
   const dir = chg === null ? "" : chg >= 0 ? "up" : "down";
@@ -357,6 +413,7 @@ export function PhoneHeader(p: BarProps) {
         <TickerSearch symbol={p.symbol} />
         <span className="num price">{last === null ? "" : last.toFixed(2)}</span>
         <span className={`num chg ${dir}`}>{pct(chg)}</span>
+        <LiveDot now={p.now} live={p.live} />
         {p.symbol && <WatchButton compact watching={p.watching} onToggle={p.onWatch} />}
         <span className="grow" />
         <button className="icon-btn" aria-label="Next stock" disabled={!p.canNext} onClick={() => p.onStep(1)}>
@@ -383,6 +440,8 @@ export interface RailProps {
   alerts: boolean;
   /** In a replay: no alerts and no comments, which are about today. */
   replaying: boolean;
+  /** Minute bars: no comments, which belong to a day. */
+  minutes: boolean;
   magnet: boolean;
   onMagnet: () => void;
   /** null: nothing to undo on this stock. */
@@ -390,15 +449,20 @@ export interface RailProps {
 }
 
 /** Drawing tools: the vertical rail on a desktop, a row under the chart on a phone. */
-export function ToolRail({ replay = null, onReplay, tool, onTool, enabled, alerts, replaying, magnet, onMagnet, onUndo, phone = false }: RailProps & { phone?: boolean; replay?: BarProps["replay"]; onReplay?: () => void }) {
-  // On a wide window the top bar is full, so Replay sits here; it is there on weeks and months too
-  const start = !phone && onReplay && <ReplayButton rail replay={replay} onReplay={onReplay} />;
+export function ToolRail({ replay = null, onReplay, tv = false, onTv, tool, onTool, enabled, alerts, replaying, minutes, magnet, onMagnet, onUndo, phone = false }: RailProps & { phone?: boolean; replay?: BarProps["replay"]; onReplay?: () => void; tv?: boolean; onTv?: () => void }) {
+  // On a wide window the top bar is full, so Replay and TV sit here; they are there on weeks and months too
+  const start = !phone && (
+    <>
+      {onReplay && <ReplayButton rail replay={replay} onReplay={onReplay} />}
+      {onTv && <TvButton rail tv={tv} onTv={onTv} />}
+    </>
+  );
   if (!enabled) return <div className="ws-rail seg">{start}</div>;
   const magnetTitle = "Magnet: points snap to a bar's open, high, low or close";
   return (
     <div className="ws-rail seg" role="group" aria-label="Tools">
       {start}
-      {(phone ? PHONE_TOOLS : TOOLS).filter(([id]) => replaying ? id !== "alert" && id !== "comment" : id !== "alert" || alerts).map(([id, icon, title]) => (
+      {(phone ? PHONE_TOOLS : TOOLS).filter(([id]) => (id !== "comment" || !(replaying || minutes)) && (id !== "alert" || (alerts && !replaying))).map(([id, icon, title]) => (
         <button key={id} title={title} aria-label={title} aria-pressed={tool === id} className={tool === id ? "on" : ""} onClick={() => onTool(tool === id ? "none" : id)}>
           <Icon name={icon} size={18} />
         </button>
@@ -418,7 +482,7 @@ export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv"
   return (
     <div className="ws-tools-row">
       {p.rail.enabled && <ToolRail {...p.rail} phone />}
-      <Frames q={p.q} setQ={p.setQ} />
+      <Frames value={p.q.timeframe} onPick={(timeframe) => p.setQ((x) => ({ ...x, timeframe }))} minutes={p.replay !== "on"} />
       {!p.tv && <ReplayButton replay={p.replay} onReplay={p.onReplay} />}
       {!p.tv && (
         <>
@@ -428,7 +492,7 @@ export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv"
           <ShowChips q={p.q} setQ={p.setQ} />
         </>
       )}
-      {p.replay !== "on" && <TvButton tv={p.tv} onTv={p.onTv} />}
+      {p.replay !== "on" && (p.tv || !p.data?.live?.keys) && <TvButton tv={p.tv} onTv={p.onTv} />}
     </div>
   );
 }

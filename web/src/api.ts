@@ -135,6 +135,8 @@ export interface Candle {
   low: number;
   close: number;
   volume: number;
+  /** A minute bar outside 09:30-16:00. */
+  extended?: boolean;
 }
 
 export interface Line {
@@ -499,6 +501,10 @@ export interface ChartData {
   formula?: { true: number; known: number; error: string | null } | null;
   /** What is drawn under the price; `values` has one entry per candle. */
   panes?: ChartPane[];
+  /** Live prices; left out: a program from before them. */
+  live?: LiveState;
+  /** Another stock's closes on the same bars. */
+  compare?: { ticker: string; pts: { time: string; value: number }[] };
   /** null: not in a replay; left out: a program that can't replay yet. */
   replay?: ReplayAt | null;
   quick_anchors: Record<string, string>;
@@ -508,6 +514,26 @@ export interface ChartData {
   note: string;
   /** A name for each bar's time when the real dates are hidden (the Practice page's "day -3") */
   labels?: Record<string, string> | null;
+}
+
+export interface LiveState {
+  /** The Alpaca keys are set where the dashboard runs. */
+  keys: boolean;
+  state: "pre" | "regular" | "post" | "closed" | null;
+  /** New York's time of the answer. */
+  at: string | null;
+  /** Ask again after so many seconds; null: don't. */
+  poll: number | null;
+  note: string | null;
+}
+
+/** The last trades of the stocks asked for. */
+export interface LiveQuotes {
+  on: boolean;
+  state: "pre" | "regular" | "post" | "closed";
+  at: string | null;
+  poll: number | null;
+  quotes: Record<string, { last: number; chg_pct: number | null }>;
 }
 
 /** Where a replay stands: the last day shown and the days to ask for to step one bar. */
@@ -553,21 +579,6 @@ export interface StockQuarters {
 export interface ChartNotes {
   notes: { note_id: string; note_date: string; text: string; written: string | null; edited: string | null; price?: number | null }[];
   daily: { note_date: string; text: string; also: string[] }[];
-}
-
-export interface IntradayDays {
-  study_days: string[];
-  live: boolean;
-  live_sessions: string[];
-  no_keys: string;
-}
-
-export interface Intraday {
-  candles: { time: number; open: number; high: number; low: number; close: number; volume: number; extended: boolean }[];
-  vwap: { time: number; value: number }[];
-  levels: Level[];
-  /** The live chart's 10:30 (the EP entry time) */
-  markers?: { time: number; position: "aboveBar" | "belowBar"; shape: "arrowDown" | "arrowUp"; color: string; text: string }[];
 }
 
 /** What a broker export holds before anything is written (fills_import.preview) */
@@ -1027,6 +1038,11 @@ export interface ChartQuery {
   comments?: boolean;
   /** The replay: the chart as it was at this day's close. */
   until?: string;
+  /** Another stock drawn over this one, both in %. */
+  compare?: string;
+  /** Minute bars: without pre-market and after hours when false, and the last day shown. */
+  ext?: boolean;
+  day?: string;
 }
 
 export const INDICATORS = [
@@ -1171,7 +1187,9 @@ export const api = {
   addLevel: (ticker: string, price: number) =>
     post<{ mark_id: string }>(`/api/chart/${enc(ticker)}/levels`, { price }),
   savedMarks: (ticker: string) => request<SavedMark[]>(`/api/chart/${enc(ticker)}/saved`),
-  chart: (ticker: string, q: ChartQuery) => {
+  live: (tickers: string[]) => request<LiveQuotes>(`/api/live?t=${enc(tickers.join(","))}`),
+  /** `again`: a repeat while the page is open, which the server answers from memory. */
+  chart: (ticker: string, q: ChartQuery, again = false) => {
     const p = new URLSearchParams({
       period: q.period,
       timeframe: q.timeframe,
@@ -1182,7 +1200,11 @@ export const api = {
       levels: String(q.levels),
       anchors: q.anchors.join(","),
       ...(q.formula ? { formula: q.formula } : {}),
-      ...(q.until ? { until: q.until } : {}),
+      ...(q.until ? { until: q.until } : { live_bar: "true" }),
+      ...(again ? { again: "true" } : {}),
+      ...(q.compare ? { compare: q.compare } : {}),
+      ...(q.ext === false ? { ext: "false" } : {}),
+      ...(q.day ? { day: q.day } : {}),
     });
     for (const x of q.panes ?? []) p.append("pane", x);
     return request<ChartData>(`/api/chart/${enc(ticker)}?${p}`);
@@ -1205,9 +1227,6 @@ export const api = {
     post<ChartNotes>(`/api/chart/${enc(ticker)}/notes/${enc(id)}`, { text, day }, "PUT"),
   removeChartNote: (ticker: string, id: string) =>
     request<ChartNotes>(`/api/chart/${enc(ticker)}/notes/${enc(id)}`, { method: "DELETE" }),
-  intradayDays: (ticker: string) => request<IntradayDays>(`/api/chart/${enc(ticker)}/intraday-days`),
-  intraday: (ticker: string, day: string, every: number, source: "study" | "live") =>
-    request<Intraday>(`/api/chart/${enc(ticker)}/intraday?day=${day}&every=${every}&source=${source}`),
   strategyRules: (label?: string) =>
     request<StrategyRules>(`/api/research/strategy-rules${label ? `?label=${enc(label)}` : ""}`),
   howTested: () => request<HowTested>("/api/research/how-tested"),

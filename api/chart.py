@@ -1,7 +1,8 @@
 """Phase 2b routes: the Chart page (`trading_os.chart_view`): any stock's daily or weekly bars
 with MA/EMA lines, the scans' past hits, your fills, pivot / stops / plan entry, anchored VWAPs,
-your trend lines (draw, move, delete, or type one in), the stock's notes, and minute bars (the
-minute study's days, or Alpaca's live feed when its keys are set on the server).
+your trend lines (draw, move, delete, or type one in), the stock's notes, and minute bars with
+live prices (`trading_os.live_chart`) when Alpaca's keys are set on the server; without them one
+day of the minute study.
 
 Writes go through the package: drawings to `data/chart_marks/` (`chart_marks`), notes to
 `data/journal/stock_notes/` (`stock_notes`); both are append-only event logs.
@@ -9,14 +10,17 @@ Writes go through the package: drawings to `data/chart_marks/` (`chart_marks`), 
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import re
 import time
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import pandas as pd
+import requests
 from fastapi import FastAPI, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from api.pages import Context, _frame
 from api.serialize import scalar
@@ -24,7 +28,9 @@ from trading_os import (
     board_data,
     chart_marks,
     chart_view,
+    clock,
     daily_notes,
+    live_chart,
     my_watchlists,
     stock_facts,
     stock_notes,
@@ -48,8 +54,16 @@ class LineIn(BaseModel):
 
 
 class PointIn(BaseModel):
-    time: dt.date
+    time: str  # YYYY-MM-DD, or YYYY-MM-DDTHH:MM (New York) when drawn on minute bars
     price: float
+
+    @field_validator("time")
+    @classmethod
+    def a_time(cls, v: str) -> str:
+        if not re.fullmatch(r"\d{4}-\d\d-\d\d(T\d\d:\d\d)?", v):
+            raise ValueError("not a day or a minute")
+        dt.datetime.fromisoformat(v)
+        return v
 
 
 class DrawingIn(BaseModel):
@@ -79,23 +93,40 @@ def _ticker(raw: str) -> str:
 
 
 REPLAY_TTL_S = 900
-REPLAY_KEEP = 6  # frames kept: a stock and QQQ, in both periods, and the stock before
+REPLAY_KEEP = 10  # frames kept: a stock, QQQ and one to compare with, and the stock before
+
+
+@contextlib.contextmanager
+def alpaca_errors():
+    """What went wrong at Alpaca in words, never its address (it has the stock in it)."""
+    try:
+        yield
+    except requests.HTTPError as exc:
+        code = exc.response.status_code if exc.response is not None else None
+        why = "refused the keys" if code in (401, 403) else f"didn't answer ({exc})"
+        raise HTTPException(502, f"Alpaca {why}.") from exc
+    except requests.RequestException as exc:
+        raise HTTPException(502, f"Alpaca didn't answer ({type(exc).__name__}).") from exc
 
 
 def register(app: FastAPI, ctx: Context) -> None:
+    live = live_chart.Live()
+
     def read(path: str) -> pd.DataFrame:
         return ctx.table(Path(path))
 
     kept: dict[tuple, tuple[float, pd.DataFrame]] = {}
 
     def replay_frame(kind: str, ticker: str, period: str) -> pd.DataFrame:
-        """A stock's bars or hits, kept in memory while a replay steps through them: reading
-        them takes a second or two, a step should not."""
+        """A stock's bars or hits, kept in memory while a replay steps through them or a live
+        chart asks again: reading them takes a second or two, a step should not."""
         key = (str(ctx.root()), kind, ticker, period)
         found = kept.get(key)
         if found is None or time.monotonic() - found[0] > REPLAY_TTL_S:
             if kind == "bars":
                 frame = chart_view.bars(ctx.root(), ticker, period)
+            elif kind == "eod":  # without today
+                frame = chart_view.bars(ctx.root(), ticker, period, live=False)
             else:
                 frame = chart_view.hits_for(chart_view.all_hits(ctx.root(), period), ticker)
             found = (time.monotonic(), frame)
@@ -115,7 +146,7 @@ def register(app: FastAPI, ctx: Context) -> None:
     def chart(
         ticker: str,
         period: str = Query("2y", pattern="^(2y|10y)$"),
-        timeframe: str = Query("Daily", pattern="^(Daily|Weekly|Monthly)$"),
+        timeframe: str = Query("Daily", pattern="^(Daily|Weekly|Monthly|1m|5m|15m|30m|1h)$"),
         span: str = Query("1Y", pattern="^(3M|6M|1Y|2Y|All)$"),
         lines: str = "MA10,MA20,MA50",
         hits: bool = True,
@@ -125,13 +156,31 @@ def register(app: FastAPI, ctx: Context) -> None:
         formula: str = "",
         pane: Annotated[list[str] | None, Query(max_length=chart_view.MAX_PANES)] = None,
         until: dt.date | None = None,
+        live_bar: bool = False,
+        again: bool = False,
+        ext: bool = True,
+        day: dt.date | None = None,
+        compare: str = "",
     ) -> dict:
         """One stock's chart (`chart_view.payload`), the anchors to choose from, the notes.
+        `live_bar`: with today's candle from Alpaca, when its keys are set; `again`: a repeat
+        while the page is open, from the bars in memory. `compare`: another stock's closes.
+        Minute bars: `ext` with pre-market and after hours, `day` the last day shown.
         `until`: the replay, the chart as it was at that day's close; nothing later is sent
         (no levels either: the pivot, stops and plan are today's)."""
         t = _ticker(ticker)
         marks = chart_marks.current(ctx.root(), t)
         with_bench = "rs" in (pane or [])
+        other = my_watchlists.parse_tickers(compare)[:1]
+        if timeframe in live_chart.FRAMES:
+            if until:
+                raise HTTPException(400, "The replay goes by day, week or month.")
+            body, state = minute_chart(
+                t, timeframe, ext, day, [x for x in lines.split(",") if x], levels, formula,
+                pane or [], other[0] if other else None,
+            )  # fmt: skip
+            return answer(t, period, timeframe, body, marks, {}, None, state)
+        with_live = live_bar and until is None and live.on
         replay = None
         if until:
             try:
@@ -147,6 +196,14 @@ def register(app: FastAPI, ctx: Context) -> None:
                 chart_view.up_to(replay_frame("bars", "QQQ", period), until) if with_bench else None
             )
             levels = False
+        elif with_live:
+            daily, state = live_daily(t, period, again)
+            past = (
+                replay_frame("hits", t, period)
+                if again
+                else (chart_view.hits_for(chart_view.all_hits(ctx.root(), period), t))
+            )
+            bench = live_daily("QQQ", period, True)[0] if with_bench else None
         else:
             daily = chart_view.bars(ctx.root(), t, period)
             past = chart_view.hits_for(chart_view.all_hits(ctx.root(), period), t)
@@ -173,6 +230,91 @@ def register(app: FastAPI, ctx: Context) -> None:
             panes=pane or [],
             bench=bench,
         )
+        if other:
+            if with_live:
+                frame = live_daily(other[0], period, True)[0]
+            else:
+                frame = replay_frame("bars", other[0], period)
+                frame = chart_view.up_to(frame, until) if until else frame
+            add_compare(body, other[0], frame, timeframe)
+        return answer(
+            t, period, timeframe, body, marks, choices["quick"], replay,
+            state if with_live else idle_state(),
+        )  # fmt: skip
+
+    def idle_state(note: str | None = None) -> dict:
+        return {"keys": live.on, "state": None, "at": None, "poll": None, "note": note}
+
+    def live_state(note: str | None = None) -> dict:
+        """Whether there is trading, New York's time, and when the page should ask again."""
+        schedule = ctx.cfg().schedule
+        state = live_chart.session_state(schedule, live.now())
+        poll = live_chart.IDLE_S if state == "closed" else live_chart.POLL_S
+        at = f"{clock.ny_time(schedule, live.now()):%H:%M}"
+        return {"keys": True, "state": state, "at": at, "poll": poll, "note": note}
+
+    def live_daily(t: str, period: str, again: bool) -> tuple[pd.DataFrame, dict]:
+        """The daily bars with today's candle so far. Alpaca not answering is a note: the bars
+        up to the last close still show."""
+        if again:
+            daily = replay_frame("eod", t, period)
+        else:
+            daily = chart_view.bars(ctx.root(), t, period, live=False)
+        try:
+            with alpaca_errors():
+                bar = live.today(ctx.cfg().schedule, t)
+        except HTTPException as exc:
+            return daily, live_state(f"No live prices: {exc.detail}")
+        return live_chart.with_today(daily, bar), live_state()
+
+    def add_compare(body: dict, ticker: str, frame: pd.DataFrame, timeframe: str) -> None:
+        times = [c["time"] for c in body["candles"]]
+        points = chart_view.compare_points(times, frame, timeframe)
+        body["compare"] = {"ticker": ticker, "pts": points}
+
+    def study_minutes(t: str, day: dt.date | None) -> pd.DataFrame:
+        """Without keys: the minute study's newest day of this stock, up to `day`."""
+        days = chart_view.minute_days(chart_view.minute_index(ctx.root()), t)
+        found = next((d for d in days if day is None or d <= day), None)
+        return chart_view.minute_bars(ctx.root(), t, found) if found else pd.DataFrame()
+
+    def minute_chart(
+        t: str, timeframe: str, ext: bool, day: dt.date | None, lines: list[str], levels: bool,
+        formula: str, panes: list[str], other: str | None,
+    ) -> tuple[dict, dict]:  # fmt: skip
+        frame, schedule = live_chart.FRAMES[timeframe], ctx.cfg().schedule
+
+        def bars_of(ticker: str) -> pd.DataFrame:
+            if not live.on:
+                raw = study_minutes(ticker, day)
+            else:
+                with alpaca_errors():
+                    raw = live.minutes(schedule, ticker, frame, day)
+            return live_chart.candles(raw, frame.every, ext)
+
+        data = bars_of(t)
+        prev = None
+        if len(data):
+            last = data["session_date"].iloc[-1].date()
+            prev = chart_view.prior_close(replay_frame("eod", t, "2y"), last)
+        shown = (
+            chart_view.levels_for(ctx.root(), ctx.runs(), ctx.cfg(), t, read) if levels else None
+        )
+        body = chart_view.minute_payload(
+            data, timeframe, lines=lines, levels=shown, prev_close=prev, formula=formula,
+            panes=panes, bench=bars_of("QQQ") if "rs" in panes else None,
+        )  # fmt: skip
+        if other:
+            add_compare(body, other, bars_of(other), timeframe)
+        if not live.on:
+            return body, idle_state(chart_view.STUDY_DAY if len(data) else chart_view.NO_MINUTES)
+        state = live_state()
+        return body, state | ({"poll": None} if day else {})
+
+    def answer(
+        t: str, period: str, timeframe: str, body: dict, marks: pd.DataFrame, quick: dict,
+        replay: dict | None, state: dict,
+    ) -> dict:  # fmt: skip
         eod = next((r for r in ctx.runs() if r.slot == "eod" and r.universe.exists()), None)
         exchange = ctx.exchanges(str(eod.universe)).get(t) if eod else None
         saved = marks.to_dict("records") if len(marks) else []
@@ -184,7 +326,8 @@ def register(app: FastAPI, ctx: Context) -> None:
                 "period": period,
                 "timeframe": timeframe,
                 "replay": replay,
-                "quick_anchors": {k: scalar(v) for k, v in choices["quick"].items()},
+                "live": state,
+                "quick_anchors": {k: scalar(v) for k, v in quick.items()},
                 "marks": [
                     {
                         k: scalar(m.get(k))
@@ -340,47 +483,40 @@ def register(app: FastAPI, ctx: Context) -> None:
         """The last 8 quarters of EPS and sales as filed with SEC."""
         return stock_facts.quarters(ctx.root(), _ticker(ticker))
 
-    # --- minute bars
+    # --- live prices
 
-    @app.get("/api/chart/{ticker}/intraday-days")
-    def intraday_days(ticker: str) -> dict:
-        """The minute study's days for this stock, and the recent sessions for the live feed."""
-        t = _ticker(ticker)
-        days = chart_view.minute_days(chart_view.minute_index(ctx.root()), t)
-        return {
-            "study_days": [scalar(d) for d in days],
-            "live": chart_view.has_alpaca(),
-            "live_sessions": [scalar(d) for d in chart_view.live_sessions(ctx.cfg())],
-            "no_keys": chart_view.NO_KEYS,
+    @app.get("/api/live")
+    def live_quotes(t: str = "") -> dict:
+        """The last trade and the change on the last close, for up to 200 stocks. `poll`: ask
+        again after so many seconds, null when there are no Alpaca keys."""
+        if not live.on:
+            return {"on": False, "state": "closed", "at": None, "poll": None, "quotes": {}}
+        schedule = ctx.cfg().schedule
+        ny = clock.ny_time(schedule, live.now())
+        state = live_chart.session_state(schedule, live.now())
+        out = {
+            "on": True,
+            "state": state,
+            "at": f"{ny:%H:%M}",
+            "poll": live_chart.IDLE_S if state == "closed" else live_chart.POLL_S,
+            "quotes": {},
         }
-
-    @app.get("/api/chart/{ticker}/intraday")
-    def intraday(
-        ticker: str,
-        day: dt.date,
-        every: int = Query(1, ge=1, le=15),
-        source: str = Query("study", pattern="^(study|live)$"),
-    ) -> dict[str, Any]:
-        """One day's 1/5/15-minute candles with VWAP from the open, the prior close and (live)
-        your levels. Live needs the Alpaca keys on the server."""
-        t = _ticker(ticker)
-        daily = chart_view.bars(ctx.root(), t, "2y")
-        levels = None
-        if source == "live":
-            if not chart_view.has_alpaca():
-                raise HTTPException(400, chart_view.NO_KEYS)
-            try:
-                minutes = chart_view.live_minutes(t, day)
-            except Exception as exc:  # noqa: BLE001 - shown, not raised
-                raise HTTPException(502, f"Alpaca didn't answer ({type(exc).__name__}).") from exc
-            levels = chart_view.levels_for(ctx.root(), ctx.runs(), ctx.cfg(), t, read)
-        else:
-            minutes = chart_view.minute_bars(ctx.root(), t, day)
-        marks = chart_view.LIVE_MARKS if source == "live" else None
-        out = chart_view.intraday_payload(
-            minutes, every, chart_view.prior_close(daily, day), levels, marks
-        )
-        return out | {"ticker": t, "day": day.isoformat(), "every": every, "source": source}
+        tickers = my_watchlists.parse_tickers(t)
+        if state == "closed" or not tickers:
+            return out  # the last close stands
+        with alpaca_errors():
+            prices = live.prices(tickers)
+        before = next(
+            (r for r in ctx.runs()
+             if r.slot == "eod" and r.session < ny.date() and r.universe.exists()), None,
+        )  # fmt: skip
+        table = read(str(before.universe)) if before else pd.DataFrame()
+        closes = dict(zip(table["ticker"], table["close"], strict=True)) if len(table) else {}
+        for ticker, last in prices.items():
+            close = closes.get(ticker)
+            chg = (last / close - 1) * 100 if close and close == close else None
+            out["quotes"][ticker] = {"last": last, "chg_pct": chg}
+        return scalar(out)
 
     @app.get("/api/daily-notes")
     def daily_notes_list(ticker: str | None = None) -> list[dict]:

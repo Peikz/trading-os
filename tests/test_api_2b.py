@@ -121,32 +121,6 @@ def test_chart_notes_add_edit_delete_and_daily_notes(data, client):  # noqa: F81
     assert len(stock_notes.events(data)) == 3  # add, edit, remove: kept for good
 
 
-def test_minute_bars_from_the_study_and_live_needs_keys(data, client, monkeypatch):  # noqa: F811
-    monkeypatch.delenv("ALPACA_API_KEY_ID", raising=False)
-    day = dt.date(2026, 9, 18)
-    folder = remote_data.CACHE / "intraday-minutes"
-    folder.mkdir(parents=True)
-    pd.DataFrame({"session_date": [day], "ticker": [A]}).to_parquet(folder / "minute_index.parquet")
-    ts = pd.date_range("2026-09-18 13:25", periods=10, freq="min", tz="UTC")  # 09:25-09:34 NY
-    minutes = pd.DataFrame({
-        "ticker": A, "session_date": day, "ts": ts, "open": 10.0, "high": 10.5, "low": 9.5,
-        "close": [10.0 + i * 0.1 for i in range(10)], "volume": 100.0, "vwap": 10.0,
-    })  # fmt: skip
-    minutes.to_parquet(folder / "2026-09_a.parquet")
-    days = client.get(f"/api/chart/{A}/intraday-days").json()
-    assert days["study_days"] == ["2026-09-18"] and days["live"] is False
-    out = client.get(f"/api/chart/{A}/intraday?day=2026-09-18&every=5").json()
-    # 09:25-09:29 pre-market, 09:30-09:34 the open: two 5-minute candles
-    assert [c["extended"] for c in out["candles"]] == [True, False]
-    assert out["candles"][1]["close"] == pytest.approx(10.9)
-    assert len(out["vwap"]) == 1  # from the 09:30 open only
-    assert {"name": "prior close", "price": pytest.approx(18.0), "colour": "#8b949e"} in out[
-        "levels"
-    ]
-    live = client.get(f"/api/chart/{A}/intraday?day=2026-09-18&source=live")
-    assert live.status_code == 400 and "Alpaca" in live.json()["detail"]
-
-
 def test_chart_picks_list_todays_hits_then_watchlists(client):
     client.post("/api/flags", json={"ticker": C})
     picks = client.get("/api/chart/picks").json()

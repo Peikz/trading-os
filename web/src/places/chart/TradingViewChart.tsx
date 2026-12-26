@@ -4,7 +4,7 @@
 // show your pivots, stops, trades or comments, and drawings made in it are not saved here.
 import type { ChartQuery } from "../../api";
 
-const INTERVAL: Record<string, string> = { Daily: "D", Weekly: "W", Monthly: "M" };
+const INTERVAL: Record<string, string> = { Daily: "D", Weekly: "W", Monthly: "M", "1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "60" };
 
 /** "https://www.tradingview.com/chart/?symbol=NASDAQ%3AXYZ" gives "NASDAQ:XYZ"; else the ticker. */
 export function tvSymbol(link: string | undefined, ticker: string): string {

@@ -15,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 from trading_os.chart_marks import drawn_changes
-from trading_os.store import PARQUET_OPTIONS, unique_stamp
+from trading_os.store import unique_stamp, write_whole
 
 COLUMNS = ["mark_id", "action", "signal_id", "x0", "y0", "x1", "y1", "extend", "saved_ts"]
 
@@ -28,7 +28,7 @@ def _write(data_dir: Path, row: dict) -> None:
     out = folder(data_dir)
     out.mkdir(parents=True, exist_ok=True)
     frame = pd.DataFrame([row], columns=COLUMNS)
-    frame.to_parquet(out / f"{row['saved_ts']:%Y%m%dT%H%M%S%f}.parquet", **PARQUET_OPTIONS)
+    write_whole(frame, out / f"{row['saved_ts']:%Y%m%dT%H%M%S%f}.parquet")
 
 
 def add_line(data_dir, signal_id: str, x0: int, y0: float, x1: int, y1: float, extend=False) -> str:

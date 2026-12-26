@@ -32,7 +32,7 @@ import pandas as pd
 from trading_os import clock, outcomes
 from trading_os import conviction as conviction_of
 from trading_os.config import load_config
-from trading_os.store import PARQUET_OPTIONS, unique_stamp
+from trading_os.store import PARQUET_OPTIONS, unique_stamp, write_whole
 
 FILL_COLUMNS = ["fill_id", "trade_date", "ticker", "side", "quantity", "price", "fees"]
 EXTRA_FILL_COLUMNS = [
@@ -247,7 +247,7 @@ def save_stop(data_dir: Path, ticker: str, entry_date: dt.date, stop: float) -> 
         "stop": float(stop),
         "saved_ts": stamp,
     }
-    pd.DataFrame([row]).to_parquet(path, **PARQUET_OPTIONS)
+    write_whole(pd.DataFrame([row]), path)
     return path
 
 

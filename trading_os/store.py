@@ -206,6 +206,15 @@ def unique_stamp() -> dt.datetime:
     return now
 
 
+def write_whole(frame: pd.DataFrame, path: Path) -> None:
+    """Write a small file so that it is there whole or not at all: the dashboard reads these
+    folders while something is being saved, and half a file can't be read."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    frame.to_parquet(tmp, **PARQUET_OPTIONS)
+    tmp.replace(path)
+
+
 class AlreadyWritten(FileExistsError):
     """Refusing to overwrite a historical file."""
 

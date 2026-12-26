@@ -135,7 +135,7 @@ test("the empty chart still pans, and Esc puts a tool away", async ({ page, requ
   await page.keyboard.press("Escape"); // drops the half-made one
   await page.keyboard.press("Escape"); // and the tool
   await expect(page.getByRole("button", { name: "Rectangle" })).toHaveAttribute("aria-pressed", "false");
-  expect(await stored(request)).toHaveLength(1);
+  await expect.poll(async () => (await stored(request)).length).toBe(1); // saved just behind what is shown
 });
 
 test.describe("on a phone", () => {
