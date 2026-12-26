@@ -109,7 +109,10 @@ test.describe("on a phone", () => {
   test("the bell sets an alert by touch and its form fits", async ({ page, request }) => {
     await open(page, `chart?s=${T}`);
     const b = await box(page);
-    await page.getByRole("button", { name: "Price alert (click a price)" }).tap();
+    const bell = page.getByRole("button", { name: "Price alert (click a price)" });
+    await expect(bell).toBeInViewport({ ratio: 1 }); // seen without swiping the row of tools
+    await page.screenshot({ path: "test-results/phone-bell.png" });
+    await bell.tap();
     await page.touchscreen.tap(b.x + b.width * 0.5, b.y + b.height * 0.25);
     await expect.poll(async () => (await stored(request)).length).toBe(1);
     await page.getByRole("button", { name: "Edit alert" }).tap();

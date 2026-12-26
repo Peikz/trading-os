@@ -20,6 +20,7 @@ import json
 import shutil
 from pathlib import Path
 
+import exchange_calendars as xcals
 import numpy as np
 import pandas as pd
 
@@ -62,18 +63,24 @@ SLOT_SCANS = {
 GRADES = ["A+", "A", "B", "C"]
 ACCOUNT = "currency: USD\nsize: 100000\nrisk_pct: 0.5\nmax_position_pct: 100\n"
 BAR_DAYS = 504  # two years of sessions, like the bars-2y release
+NYSE_DAY = xcals.get_calendar("XNYS").day  # one trading day: a run saved on a holiday can't exist
+
+
+def trading_days(end, n: int) -> pd.DatetimeIndex:
+    """The `n` New York trading days ending at `end` (or the last one before it)."""
+    return pd.date_range(end=NYSE_DAY.rollback(pd.Timestamp(end)), periods=n, freq=NYSE_DAY)
 
 
 def sessions(today: dt.date | None = None, n: int = 3) -> list[dt.date]:
-    """The last `n` weekdays before today, oldest first."""
-    end = pd.Timestamp(today or dt.date.today()) - pd.offsets.BDay(1)
-    return [d.date() for d in pd.bdate_range(end=end, periods=n)]
+    """The last `n` trading days before today, oldest first."""
+    end = pd.Timestamp(today or dt.date.today()) - NYSE_DAY
+    return [d.date() for d in trading_days(end, n)]
 
 
 def bars(last: dt.date) -> pd.DataFrame:
     """Two years of daily bars per ticker: a seeded random walk with an upward drift."""
     rng = np.random.default_rng(7)
-    days = pd.bdate_range(end=pd.Timestamp(last), periods=BAR_DAYS)
+    days = trading_days(pd.Timestamp(last), BAR_DAYS)
     frames = []
     for i, t in enumerate(TICKERS):
         steps = rng.normal(0.0015, 0.025, BAR_DAYS)
@@ -180,7 +187,7 @@ def write_market(root: Path, days: list[dt.date]) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         pd.DataFrame([breadth_row(day, i)]).to_parquet(folder / f"{day}_eod.parquet")
     # Industries: a week's moves need six saved runs before the newest
-    for i, day in enumerate(pd.bdate_range(end=pd.Timestamp(days[-1]), periods=7).date):
+    for i, day in enumerate(trading_days(pd.Timestamp(days[-1]), 7).date):
         folder = root / "data" / "industries" / str(day.year)
         folder.mkdir(parents=True, exist_ok=True)
         names = sorted({ind for _, ind in INDUSTRIES})
@@ -272,7 +279,7 @@ def write_research(root: Path, cache: Path, days: list[dt.date], daily: pd.DataF
         "# A synthetic study\n\n| setup | trades |\n|---|---|\n| ep | 120 |\n"
     )
     # The strategy history build (Research → History)
-    sample = pd.bdate_range(end=pd.Timestamp(days[-1]) - pd.offsets.BDay(30), periods=40)
+    sample = trading_days(pd.Timestamp(days[-1]) - 30 * NYSE_DAY, 40)
     rows = []
     for i, day in enumerate(sample):
         rows.append({
@@ -308,8 +315,8 @@ def write_journal(root: Path, days: list[dt.date], daily: pd.DataFrame) -> None:
         own = daily[(daily["ticker"] == t) & (daily["session_date"] <= day)]
         return float(own.iloc[-1]["close"])
 
-    opened = (pd.Timestamp(days[0]) - pd.offsets.BDay(15)).date()
-    closed = (pd.Timestamp(days[0]) - pd.offsets.BDay(5)).date()
+    opened = (pd.Timestamp(days[0]) - 15 * NYSE_DAY).date()
+    closed = (pd.Timestamp(days[0]) - 5 * NYSE_DAY).date()
     won, held = TICKERS[4], TICKERS[5]
     entry = close_on(won, opened)
     stop = round(entry * 0.95, 2)
