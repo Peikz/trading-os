@@ -22,6 +22,8 @@ const TOOLS: [Tool, string, string][] = [
   ["alert", "bell", "Price alert (click a price)"],
   ["comment", "comment", "Write a comment (click a bar)"],
 ];
+/** A phone fits about eight tools before the row must be swiped: the bell comes right after the pan tool. */
+const PHONE_TOOLS = [TOOLS[0], ...TOOLS.filter(([id]) => id === "alert"), ...TOOLS.slice(1).filter(([id]) => id !== "alert")];
 
 /** What can be drawn under the price (ids as in trading_os/chart_view.py). */
 const PANES: [string, string][] = [
@@ -367,12 +369,12 @@ export interface RailProps {
 }
 
 /** Drawing tools: the vertical rail on a desktop, a row under the chart on a phone. */
-export function ToolRail({ tool, onTool, enabled, alerts, magnet, onMagnet, onUndo }: RailProps) {
+export function ToolRail({ tool, onTool, enabled, alerts, magnet, onMagnet, onUndo, phone = false }: RailProps & { phone?: boolean }) {
   if (!enabled) return <div className="ws-rail" />;
   const magnetTitle = "Magnet: points snap to a bar's open, high, low or close";
   return (
     <div className="ws-rail seg" role="group" aria-label="Tools">
-      {TOOLS.filter(([id]) => id !== "alert" || alerts).map(([id, icon, title]) => (
+      {(phone ? PHONE_TOOLS : TOOLS).filter(([id]) => id !== "alert" || alerts).map(([id, icon, title]) => (
         <button key={id} title={title} aria-label={title} aria-pressed={tool === id} className={tool === id ? "on" : ""} onClick={() => onTool(tool === id ? "none" : id)}>
           <Icon name={icon} size={18} />
         </button>
@@ -391,7 +393,7 @@ export function ToolRail({ tool, onTool, enabled, alerts, magnet, onMagnet, onUn
 export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv"> & { rail: RailProps }) {
   return (
     <div className="ws-tools-row">
-      {p.rail.enabled && <ToolRail {...p.rail} />}
+      {p.rail.enabled && <ToolRail {...p.rail} phone />}
       <Frames q={p.q} setQ={p.setQ} />
       {!p.tv && (
         <>
