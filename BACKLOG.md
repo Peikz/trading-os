@@ -207,3 +207,4 @@ Still open (no default possible):
 - 2026-12-25: On a phone the dashboard opens on the watchlists, and the bottom bar starts with Lists and Alerts (Emil); the PC still opens on the Chart. Next: Emil reviews the PR.
 - 2026-12-25: Alerts on the Chart (bell tool, drag, edit) and nine conditions beside the price on your own alerts (RVOL, change, gap, MA, VWAP, new high, opening range, RSI, time), once or once a day, with a last day; Alerts out of the phone's bottom bar (Emil). Not yet seen with live bars. Next: Emil reviews the PR, then the first session's log.
 - 2026-12-26: On a phone the Chart's bell is the second drawing tool, so it shows without swiping (Emil). Next: Emil reviews the PR, then the first session's alert log.
+- 2026-12-26: EP9M A+ on pace for under 20M at 10:15 is C, not B, when the stock had no EP-Day or EP9M in the 90 days before (Emil); with one it stays B. Next: Emil reviews the PR.

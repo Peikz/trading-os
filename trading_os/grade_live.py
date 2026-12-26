@@ -314,6 +314,11 @@ def grade_hits(
         if slow and label == "A+" and entry_rule == pace["entry"]:
             label, risk_mult = "B", float(grading["risk_mult"].get("B", 0.0))
             why = f"{why}; on pace for {float(proj) / 1e6:.0f}M, under {pace['below'] / 1e6:.0f}M"
+            if feats.get("d_earlier_ep") == 0.0:  # no earlier signal: C as at 20M+ (26 Dec 2026)
+                label = pace["no_earlier"]
+                risk_mult = float(grading["risk_mult"].get(label, 0.0))
+                days = rule["w10_earlier"]["days"]
+                why = f"{why}, and no EP/EP9M in the {days} days before: {label}"
         up = rule.get(
             "under_w40"
         )  # Luk flush A under its 40-week MA -> A+ at x2 (Emil, 9 Nov 2026)

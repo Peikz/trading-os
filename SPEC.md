@@ -434,7 +434,9 @@ EP gappers enter EP-Watch; when B1–B4 pass, they move to BO-Watch.
    `quality_enabled: true`): EP9M by the same six points with "earnings in the last 10 sessions"
    (5–6 = A+, fewer = C: as B, 4 points doubled the trades and halved the 2022–26 account result
    in the portfolio report's shuffled runs, so Emil made it C on 21 Oct 2026; bought after the
-   10:15 check; names first found at 12:00 take the 12:00 plan),
+   10:15 check; names first found at 12:00 take the 12:00 plan; at 10:15 an A+ on pace for under
+   20M shares is B at half the size (Emil, 6 Nov 2026), and C when the stock had no EP-Day or EP9M
+   in the 90 days before, as at 20M+ (Emil, 26 Dec 2026)),
    the Luk flush A when the market isn't hot and the
    5-day range is tight (bought the next session ~10:30), and MA-surf A when SPY closed over its
    200-day MA on the signal day (Emil, 23 Oct 2026; its own plan: buy-stop at the pivot from 10:00,

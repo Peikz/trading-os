@@ -112,6 +112,17 @@ def test_luk_flush_under_w40_names_one_of_its_grades(raw):
         parse_config(bad)
 
 
+def test_ep9m_pace_b_no_earlier_is_a_known_grade_and_needs_w10_earlier(raw):
+    bad = copy.deepcopy(raw)
+    bad["grading"]["quality"]["ep9m"]["pace_b"]["no_earlier"] = "Z"
+    with pytest.raises(ConfigError, match="no_earlier"):
+        parse_config(bad)
+    bad = copy.deepcopy(raw)
+    del bad["grading"]["quality"]["ep9m"]["w10_earlier"]
+    with pytest.raises(ConfigError, match="no_earlier"):
+        parse_config(bad)
+
+
 def test_ep_w10_earlier_names_one_of_its_plans_and_known_grades(raw):
     bad = copy.deepcopy(raw)
     bad["grading"]["quality"]["ep"]["w10_earlier"]["grades"]["over"] = "Z"
