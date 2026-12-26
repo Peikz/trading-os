@@ -209,3 +209,4 @@ Still open (no default possible):
 - 2026-12-26: On a phone the Chart's bell is the second drawing tool, so it shows without swiping (Emil). Next: Emil reviews the PR, then the first session's alert log.
 - 2026-12-26: EP9M A+ on pace for under 20M at 10:15 is C, not B, when the stock had no EP-Day or EP9M in the 90 days before (Emil); with one it stays B. Next: Emil reviews the PR.
 - 2026-12-26: Replay on the Chart, after TradingView's Bar Replay (Emil): from a past day forward by day, week or month, with a practice trade in R that is not saved; the server cuts the bars, so later days never reach the page. Next: Emil reviews the PR; minute bars later if he wants them.
+- 2026-12-26: Fixed: alerts files from before 25 Dec with every alert removed crashed the alerts and Today pages, and would have crashed the alert watcher. Next: Emil merges it before Monday's session.

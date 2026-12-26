@@ -135,11 +135,12 @@ def current(data_dir: Path, today: dt.date | None = None) -> pd.DataFrame:
     ended = set(ev.loc[ev["action"] != "add", "alert_id"])
     live = ev[(ev["action"] == "add") & ~ev["alert_id"].isin(ended)].reindex(columns=COLUMNS)
     live = live.sort_values("saved_ts", kind="stable").drop_duplicates("alert_id", keep="last")
+    # object: a column that old files don't have is a number column, even with no alert left
     live = live.assign(
         level=pd.to_numeric(live["level"]),
-        conditions=live["conditions"].fillna(""),
-        repeat=live["repeat"].fillna("once"),
-        until=live["until"].fillna(""),
+        conditions=live["conditions"].astype(object).fillna(""),
+        repeat=live["repeat"].astype(object).fillna("once"),
+        until=live["until"].astype(object).fillna(""),
     )
     if today is not None:
         live = live[(live["until"] == "") | (live["until"] >= today.isoformat())]
