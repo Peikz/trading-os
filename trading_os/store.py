@@ -180,6 +180,9 @@ AUDIT_COLUMNS = [
     "rev_yoy_q0",
     "rev_yoy_q1",
     "magna_p1",
+    # On the 1-month gainers list in the last 63 sessions, holdout H12 (`gainers_mark`)
+    "gainers_1m",
+    "gainers_note",
 ]
 _PHASE2_FLOAT = ["pivot", "order_stop", "risk_adr", "base_len"]
 _PHASE2_BOOL = ["b1", "b2", "b3", "b4", "b5"]

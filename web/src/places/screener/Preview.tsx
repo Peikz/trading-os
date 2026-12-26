@@ -42,6 +42,7 @@ export function Preview({ rec, source, onOpen }: { rec: Rec | null; source: stri
   const chg = n(rec.chg_pct);
   const grade = typeof rec.grade === "string" ? rec.grade : "";
   const why = typeof rec.grade_why === "string" ? rec.grade_why : "";
+  const gainers = typeof rec.gainers_note === "string" ? rec.gainers_note : "";
   const company = nameOf(ticker);
   const lines: Record<string, number> = {};
   if (entry !== null) lines.entry = entry;
@@ -65,6 +66,7 @@ export function Preview({ rec, source, onOpen }: { rec: Rec | null; source: stri
           .filter(Boolean)
           .join(" · ")}
       </div>
+      {gainers && <p className="pv-sub">{gainers}</p>}
       <div className="pv-chart">
         {bars && bars.t === ticker ? <MiniCandles candles={bars.c} levels={lines} height={200} label={ticker} /> : <div style={{ height: 200 }} />}
       </div>
