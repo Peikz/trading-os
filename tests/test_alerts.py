@@ -216,3 +216,26 @@ def test_the_add_alert_is_switched_off_and_the_stop_alert_stays(tmp_path, monkey
     items = module.watch_list(tmp_path, cfg, DAY)
     assert items["kind"].tolist() == ["stop", "stop", "add"]
     assert items.iloc[-1]["ticker"] == A and items.iloc[-1]["level"] == 11.0
+
+
+def old_file(root, name, **row):
+    """An alerts file as written before 25 Dec 2026: no conditions, repeat or until."""
+    out = alerts.folder(root)
+    out.mkdir(parents=True, exist_ok=True)
+    keys = ["alert_id", "ticker", "level", "direction", "note", "action", "saved_ts"]
+    stamp = pd.Timestamp(f"2026-12-01T10:0{name}:00Z")
+    row = dict.fromkeys(keys) | row | {"saved_ts": stamp}
+    pd.DataFrame([row]).to_parquet(out / f"2026120{name}.parquet")
+
+
+def test_old_files_read_with_an_alert_left_and_with_none(tmp_path):
+    """All of them removed crashed the dashboard and would have crashed the watcher (26 Dec)."""
+    today = dt.date(2026, 12, 28)
+    added = {"alert_id": "a1", "ticker": "AAA", "level": 12.5, "direction": "above", "note": ""}
+    old_file(tmp_path, 1, action="add", **added)
+    [row] = alerts.current(tmp_path, today).to_dict("records")
+    assert (row["conditions"], row["repeat"], row["until"]) == ("", "once", "")
+    old_file(tmp_path, 2, action="remove", alert_id="a1")
+    left = alerts.current(tmp_path, today)
+    assert left.empty and list(left.columns) == alerts.SHOWN
+    assert alerts.own_items(left, today).empty
