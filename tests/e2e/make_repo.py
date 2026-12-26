@@ -20,6 +20,7 @@ import json
 import shutil
 from pathlib import Path
 
+import exchange_calendars as xcals
 import numpy as np
 import pandas as pd
 
@@ -65,9 +66,10 @@ BAR_DAYS = 504  # two years of sessions, like the bars-2y release
 
 
 def sessions(today: dt.date | None = None, n: int = 3) -> list[dt.date]:
-    """The last `n` weekdays before today, oldest first."""
-    end = pd.Timestamp(today or dt.date.today()) - pd.offsets.BDay(1)
-    return [d.date() for d in pd.bdate_range(end=end, periods=n)]
+    """The last `n` New York sessions before today, oldest first (no holidays)."""
+    end = pd.Timestamp(today or dt.date.today()) - pd.Timedelta(days=1)
+    days = xcals.get_calendar("XNYS").sessions_in_range(end - pd.Timedelta(days=2 * n + 15), end)
+    return [d.date() for d in days[-n:]]
 
 
 def bars(last: dt.date) -> pd.DataFrame:
