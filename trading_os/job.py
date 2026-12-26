@@ -218,6 +218,7 @@ def run(slot: str, label: str, args: argparse.Namespace) -> int:
     results = _with_short_interest(results, args.data_dir, cfg, session)
     results = _with_float(results)
     results = _with_sales_note(results)
+    results = _with_gainers_mark(results, args.data_dir, cfg, session, slot, df)
     results = _with_heat_tags(results, args.data_dir, session)
     ibd_info = _ibd_state(args.data_dir, session, slot, extras)
     results = _with_ibd(results, ibd_info)
@@ -563,6 +564,26 @@ def _with_sales_note(results: dict) -> dict:
         return out
     except Exception as exc:  # noqa: BLE001
         status(f"Sales note: FAILED ({type(exc).__name__}), left out")
+        return results
+
+
+def _with_gainers_mark(results: dict, data_dir: Path, cfg, session, slot: str, df) -> dict:
+    """The 1-month gainers mark on the hits of our setups (`gainers_mark`, holdout H12). A note
+    only: a problem leaves the column out."""
+    from trading_os import gainers_mark
+
+    if not any(len(results.get(s, ())) for s in gainers_mark.SCANS):
+        return results
+    try:
+        today = enrich.todays_bars(df, session) if slot == "eod" else None
+        names = gainers_mark.stocks(data_dir, df["ticker"])
+        out = gainers_mark.attach(results, data_dir, cfg, session, names, today)
+        marks = [h["gainers_1m"] for h in out.values() if "gainers_1m" in h]
+        n, unknown = sum(int(m.sum()) for m in marks), sum(int(m.isna().sum()) for m in marks)
+        status(f"Gainers mark: {n} hits, {unknown} unknown")
+        return out
+    except Exception as exc:  # noqa: BLE001
+        status(f"Gainers mark: FAILED ({type(exc).__name__}), left out")
         return results
 
 
