@@ -270,7 +270,9 @@ GRADING_PRESS_KEYS = {"enabled", "window", "mean_r_above", "mult", "grades"}
 GRADING_SECOND_KEYS = {"enabled", "mult", "grades"}
 GRADING_QUALITY_KEYS = {"parts", "grades", "live_scans", "entries", "stop_adr", "hold_sessions"}
 # A setup on its own plan (MA-surf, Emil 23 Oct 2026): the scan's order stop, a trailing exit.
-GRADING_QUALITY_OPTIONAL_KEYS = {"pace_b"}  # {below: shares, entry: plan}: A+ under it -> B
+# pace_b {below: shares, entry: plan, no_earlier: grade}: A+ under it -> B, and `no_earlier` when
+# the stock had no EP-Day / EP9M in the w10_earlier days before
+GRADING_QUALITY_OPTIONAL_KEYS = {"pace_b"}
 # under_w40 {grade, label, mult}: that grade under its 40-week MA -> label, risk x mult
 # (Luk flush, 9 Nov 2026)
 # w10_earlier {entry, days, grades, study}: A+ at that plan by its 10-week MA (under / over) and
@@ -628,9 +630,13 @@ def _check_grading(raw: Any) -> None:
         _check_keys(f"grading.quality.{name}", core, expected)
         pace = rule.get("pace_b")
         if pace is not None:
-            _check_keys(f"grading.quality.{name}.pace_b", pace, {"below", "entry"})
+            _check_keys(f"grading.quality.{name}.pace_b", pace, {"below", "entry", "no_earlier"})
             if not float(pace["below"]) > 0 or pace["entry"] not in rule["entries"].values():
                 raise ConfigError(f"grading.quality.{name}.pace_b: a positive below, a plan entry")
+            if pace["no_earlier"] not in raw["risk_mult"] or "w10_earlier" not in rule:
+                raise ConfigError(
+                    f"grading.quality.{name}.pace_b.no_earlier: a known grade, with w10_earlier"
+                )
         up = rule.get("under_w40")
         if up is not None:
             _check_keys(f"grading.quality.{name}.under_w40", up, {"grade", "label", "mult"})
