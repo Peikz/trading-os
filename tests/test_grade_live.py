@@ -238,6 +238,28 @@ def test_ep9m_a_plus_under_a_20m_pace_at_1015_is_b():
     assert list(noon["grade"]) == ["A+", "A+", "A+"]  # the 12:00 plan was not tested
 
 
+def test_ep9m_under_a_20m_pace_without_an_earlier_signal_is_c():
+    tickers = [A, B, C, "DDQ"]
+    hits = pd.DataFrame([hit(t, proj_volume=12e6) for t in tickers])
+    points = {"sessions_since_earnings": 2, "d_neglect_months": 1.5, "revenue_growth_accel": 3.0,
+              "eps_yoy_pct": 20.0, "d_from_52w_high": -5.0}  # fmt: skip
+    extra = pd.DataFrame([points] * 4, index=tickers)
+    stocks = pd.DataFrame(
+        {"d_under_w10": [1.0, 1.0, np.nan, 0.0], "d_earlier_ep": [1.0, 0.0, 0.0, np.nan]},
+        index=tickers,
+    )
+    market = {"mkt_scan_count": 10}
+    am = grade_live.grade_hits(hits, "ep9m_pace", CFG, market, stocks, extra, slot="am")
+    # earlier signal: B; none: C, also without a 10-week MA; not known: B as before
+    assert list(am["grade"]) == ["B", "C", "C", "B"]
+    mult = CFG.grading["risk_mult"]
+    assert list(am["grade_risk_mult"]) == [mult["B"], mult["C"], mult["C"], mult["B"]]
+    assert "no EP/EP9M in the 90 days before: C" in am["grade_why"].iloc[1]
+    assert "days before" not in am["grade_why"].iloc[0]
+    noon = grade_live.grade_hits(hits, "ep9m_pace", CFG, market, stocks, extra, slot="mid")
+    assert list(noon["grade"]) == ["A+"] * 4  # the 12:00 plan: unchanged
+
+
 def weekly_bars(ticker, weekly_closes, last_friday):
     """One bar a session; each week's sessions close at that week's value."""
     rows = []
