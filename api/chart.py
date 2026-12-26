@@ -10,6 +10,7 @@ Writes go through the package: drawings to `data/chart_marks/` (`chart_marks`), 
 from __future__ import annotations
 
 import datetime as dt
+import time
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -77,9 +78,32 @@ def _ticker(raw: str) -> str:
     return t[0]
 
 
+REPLAY_TTL_S = 900
+REPLAY_KEEP = 6  # frames kept: a stock and QQQ, in both periods, and the stock before
+
+
 def register(app: FastAPI, ctx: Context) -> None:
     def read(path: str) -> pd.DataFrame:
         return ctx.table(Path(path))
+
+    kept: dict[tuple, tuple[float, pd.DataFrame]] = {}
+
+    def replay_frame(kind: str, ticker: str, period: str) -> pd.DataFrame:
+        """A stock's bars or hits, kept in memory while a replay steps through them: reading
+        them takes a second or two, a step should not."""
+        key = (str(ctx.root()), kind, ticker, period)
+        found = kept.get(key)
+        if found is None or time.monotonic() - found[0] > REPLAY_TTL_S:
+            if kind == "bars":
+                frame = chart_view.bars(ctx.root(), ticker, period)
+            else:
+                frame = chart_view.hits_for(chart_view.all_hits(ctx.root(), period), ticker)
+            found = (time.monotonic(), frame)
+            kept.pop(key, None)
+            kept[key] = found
+            for old in list(kept)[:-REPLAY_KEEP]:
+                kept.pop(old, None)
+        return found[1]
 
     @app.get("/api/chart/picks")
     def chart_picks() -> list[dict]:
@@ -100,12 +124,36 @@ def register(app: FastAPI, ctx: Context) -> None:
         anchors: str = "",
         formula: str = "",
         pane: Annotated[list[str] | None, Query(max_length=chart_view.MAX_PANES)] = None,
+        until: dt.date | None = None,
     ) -> dict:
-        """One stock's chart (`chart_view.payload`), the anchors to choose from, the notes."""
+        """One stock's chart (`chart_view.payload`), the anchors to choose from, the notes.
+        `until`: the replay, the chart as it was at that day's close; nothing later is sent
+        (no levels either: the pivot, stops and plan are today's)."""
         t = _ticker(ticker)
-        daily = chart_view.bars(ctx.root(), t, period)
         marks = chart_marks.current(ctx.root(), t)
-        past = chart_view.hits_for(chart_view.all_hits(ctx.root(), period), t)
+        with_bench = "rs" in (pane or [])
+        replay = None
+        if until:
+            try:
+                daily, replay = chart_view.replay_at(
+                    replay_frame("bars", t, period), until, timeframe
+                )
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            past = chart_view.up_to(replay_frame("hits", t, period), until)
+            marks = marks[marks["kind"] == "anchor"]
+            marks = marks[pd.to_datetime(marks["anchor"]) <= pd.Timestamp(until)]
+            bench = (
+                chart_view.up_to(replay_frame("bars", "QQQ", period), until) if with_bench else None
+            )
+            levels = False
+        else:
+            daily = chart_view.bars(ctx.root(), t, period)
+            past = chart_view.hits_for(chart_view.all_hits(ctx.root(), period), t)
+            bench = chart_view.bars(ctx.root(), "QQQ", period) if with_bench else None
+        my_fills = chart_view.fills_for(ctx.root(), t) if fills else None
+        if until:
+            my_fills = chart_view.up_to(my_fills, until)
         choices = chart_view.anchors_for(daily, past, marks)
         picked = {k: v for k, v in choices["quick"].items() if k in anchors.split(",")}
         line_marks = marks[marks["kind"] == "line"].to_dict("records") if len(marks) else []
@@ -115,7 +163,7 @@ def register(app: FastAPI, ctx: Context) -> None:
             lines=[x for x in lines.split(",") if x],
             sessions=chart_view.SPANS[span],
             hits=past if hits else None,
-            fills=chart_view.fills_for(ctx.root(), t) if fills else None,
+            fills=my_fills,
             levels=chart_view.levels_for(ctx.root(), ctx.runs(), ctx.cfg(), t, read)
             if levels
             else None,
@@ -123,7 +171,7 @@ def register(app: FastAPI, ctx: Context) -> None:
             marks=line_marks,
             formula=formula,
             panes=pane or [],
-            bench=chart_view.bars(ctx.root(), "QQQ", period) if "rs" in (pane or []) else None,
+            bench=bench,
         )
         eod = next((r for r in ctx.runs() if r.slot == "eod" and r.universe.exists()), None)
         exchange = ctx.exchanges(str(eod.universe)).get(t) if eod else None
@@ -135,6 +183,7 @@ def register(app: FastAPI, ctx: Context) -> None:
                 "ticker": t,
                 "period": period,
                 "timeframe": timeframe,
+                "replay": replay,
                 "quick_anchors": {k: scalar(v) for k, v in choices["quick"].items()},
                 "marks": [
                     {

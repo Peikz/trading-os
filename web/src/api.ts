@@ -499,6 +499,8 @@ export interface ChartData {
   formula?: { true: number; known: number; error: string | null } | null;
   /** What is drawn under the price; `values` has one entry per candle. */
   panes?: ChartPane[];
+  /** null: not in a replay; left out: a program that can't replay yet. */
+  replay?: ReplayAt | null;
   quick_anchors: Record<string, string>;
   marks: Row[];
   dates: string[];
@@ -506,6 +508,16 @@ export interface ChartData {
   note: string;
   /** A name for each bar's time when the real dates are hidden (the Practice page's "day -3") */
   labels?: Record<string, string> | null;
+}
+
+/** Where a replay stands: the last day shown and the days to ask for to step one bar. */
+export interface ReplayAt {
+  day: string;
+  prev: string | null;
+  next: string | null;
+  left: number;
+  /** The daily bars, when the chart shows weeks or months. */
+  days: Omit<Candle, "volume">[] | null;
 }
 
 export interface ChartPane {
@@ -1013,6 +1025,8 @@ export interface ChartQuery {
   panes?: string[];
   /** Your comments on the chart (drawn by the page, not asked from the API). */
   comments?: boolean;
+  /** The replay: the chart as it was at this day's close. */
+  until?: string;
 }
 
 export const INDICATORS = [
@@ -1168,6 +1182,7 @@ export const api = {
       levels: String(q.levels),
       anchors: q.anchors.join(","),
       ...(q.formula ? { formula: q.formula } : {}),
+      ...(q.until ? { until: q.until } : {}),
     });
     for (const x of q.panes ?? []) p.append("pane", x);
     return request<ChartData>(`/api/chart/${enc(ticker)}?${p}`);
