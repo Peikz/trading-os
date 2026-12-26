@@ -1,4 +1,4 @@
-import { axisOf, canAdd, clicksOf, DRAW_TOOLS, finish, hitOf, movePoint, moveAll, positionNumbers, type Scale, shapesOf, type Sketch, snap } from "./model";
+import { axisOf, canAdd, clicksOf, DRAW_TOOLS, finish, hitOf, movePoint, moveAll, positionNumbers, type Scale, shapesOf, type Sketch, snap, visibleOn } from "./model";
 
 // Mon 1 June to Fri 12 June 2026, without Fri 5 June (a holiday, made up)
 const DAYS = ["2026-06-01", "2026-06-02", "2026-06-03", "2026-06-04", "2026-06-08", "2026-06-09", "2026-06-10", "2026-06-11", "2026-06-12"];
@@ -115,5 +115,42 @@ describe("clicks and drags", () => {
     expect(snap(15.8, bar, s.y)).toBe(15);
     expect(snap(18, bar, s.y)).toBe(18);
     expect(snap(18, undefined, s.y)).toBe(18);
+  });
+});
+
+describe("minute bars", () => {
+  // Thu 24 and Mon 28 December 2026, 5-minute bars, regular hours
+  const day = (d: string) => Array.from({ length: 78 }, (_, i) => {
+    const m = 570 + i * 5;
+    return `${d}T${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  });
+  const times = [...day("2026-12-24"), ...day("2026-12-28").slice(0, 10)];
+  const axis = axisOf(times, "5m");
+
+  it("puts a time on its bar and a day on its open", () => {
+    expect(axis.index("2026-12-24T10:32")).toBe(12);
+    expect(axis.index("2026-12-28")).toBe(78);
+    expect(axis.time(12)).toBe("2026-12-24T10:30");
+  });
+
+  it("counts on past both ends, over the night and the weekend, and back again", () => {
+    expect(axis.time(88)).toBe("2026-12-28T10:20");
+    expect(axis.time(78 * 2)).toBe("2026-12-29T09:30");
+    expect(axis.time(-1)).toBe("2026-12-23T15:55");
+    for (const i of [-400, -78, -1, 88, 155, 156, 500, 900]) expect(axis.index(axis.time(i))).toBe(i);
+  });
+
+  it("does the same with pre-market bars and with hours", () => {
+    const hours = axisOf(["2026-12-24T03:30", "2026-12-24T09:30", "2026-12-24T19:30"], "1h");
+    for (const i of [-40, -1, 3, 4, 20, 90]) expect(hours.index(hours.time(i))).toBe(i);
+    expect(hours.time(3)).toBe("2026-12-25T03:30");
+  });
+
+  it("shows a minute drawing on the daily bars only when it spans days", () => {
+    const line = (a: string, b: string): Sketch => ({ id: "x", tool: "line", points: [{ time: a, price: 1 }, { time: b, price: 2 }], colour: null, extend: false, label: "" });
+    expect(visibleOn(line("2026-12-24T10:00", "2026-12-24T11:00"), "Daily")).toBe(false);
+    expect(visibleOn(line("2026-12-24T10:00", "2026-12-24T11:00"), "5m")).toBe(true);
+    expect(visibleOn(line("2026-12-24T10:00", "2026-12-28T11:00"), "Daily")).toBe(true);
+    expect(axisOf(["2026-12-23", "2026-12-24", "2026-12-28"], "Daily").index("2026-12-24T10:00")).toBe(1);
   });
 });

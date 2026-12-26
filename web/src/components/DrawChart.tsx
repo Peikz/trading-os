@@ -15,7 +15,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ChartData } from "../api";
 import { type ChartHandle, DrawingLayer, type DrawingProps } from "../drawings/DrawingLayer";
-import type { DrawTool, Point } from "../drawings/model";
+import { type DrawTool, MINUTES, type Point } from "../drawings/model";
 import { Icon } from "../ui/Icon";
 import { LAYOUT, lineLook, T } from "./chartTheme";
 
@@ -47,6 +47,8 @@ interface Props {
   onRemovePane?: (id: string) => void;
   /** The replay: a new day's bars go into the same chart, which keeps its zoom and doesn't blink. */
   steady?: boolean;
+  /** Equal steps are equal percentages. */
+  log?: boolean;
   markerText?: boolean; // false: the scan-hit and trade markers as arrows only (a busy chart)
 }
 
@@ -56,9 +58,18 @@ const PANE_COLOUR = "#7aa2f7";
 const BOX_W = 280;
 const BOX_H = 190;
 
+const COMPARE = "#c084fc";
+const [NORMAL, LOG] = [0, 1]; // lightweight-charts' PriceScaleMode
+/** Minutes are New York's wall clock, given to the chart as if they were UTC. */
+export const toTime = (t: string): Time => (t.length > 10 ? (Date.parse(`${t}:00Z`) / 1000 as Time) : (t as Time));
+
+/** What the zoom belongs to: new bars don't change it, another stock, span or kind of bar does. */
+const viewOf = (d: ChartData) =>
+  [d.ticker, d.timeframe, d.replay ? "" : d.timeframe in MINUTES ? d.candles[0]?.time : d.visible?.from].join("|");
+
 /** What a chart is built from: while this stays the same, new bars go into the lines it has. */
 const buildOf = (d: ChartData) =>
-  JSON.stringify([d.ticker, d.timeframe, d.period, d.lines.map((l) => l.name), d.avwaps.map((l) => l.name), (d.panes ?? []).map((p) => p.id)]);
+  JSON.stringify([viewOf(d), d.period, d.compare?.ticker, d.lines.map((l) => l.name), d.avwaps.map((l) => l.name), (d.panes ?? []).map((p) => p.id)]);
 
 /** The top of pane `i` of `n`, as a share of the chart's height. */
 const paneTop = (i: number, n: number) => 1 - (n - i) * PANE;
@@ -66,7 +77,7 @@ const paneTop = (i: number, n: number) => 1 - (n - i) * PANE;
 const paneValue = (v: number | null | undefined) =>
   v === null || v === undefined ? "–" : Math.abs(v) >= 1000 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(3);
 
-type Named = Pick<ChartData, "candles" | "lines" | "avwaps">;
+type Named = Pick<ChartData, "candles" | "lines" | "avwaps" | "compare"> & { ticker?: string };
 
 /** The lines drawn on the price, in their colours, with a lookup of each one's value by day. */
 const namedLines = (d: Named) =>
@@ -78,12 +89,23 @@ const namedLines = (d: Named) =>
 
 /** Which lines are on the chart, small in its corner: each one's value on bar `i` (the last bar
  * without one). */
-export function LineNames({ data, bar }: { data: Named; bar: number | null }) {
+export function LineNames({ data, bar, since = 0 }: { data: Named; bar: number | null; since?: number }) {
   const lines = useMemo(() => namedLines(data), [data]);
-  if (!lines.length) return null;
-  const time = (data.candles[bar ?? -1] ?? data.candles[data.candles.length - 1])?.time;
+  const other = useMemo(() => new Map(data.compare?.pts.map((p) => [p.time, p.value])), [data]);
+  if (!lines.length && !data.compare) return null;
+  const base = data.candles[since];
+  const change = (now: number | undefined, then: number | undefined) =>
+    now === undefined || !then ? "–" : `${now >= then ? "+" : ""}${((now / then - 1) * 100).toFixed(1)}%`;
+  const candle = data.candles[bar ?? -1] ?? data.candles[data.candles.length - 1];
+  const time = candle?.time;
   return (
     <ul className="line-names" aria-label="Lines on the chart">
+      {data.compare && (
+        <li style={{ color: COMPARE }} title="Change since the first bar in view">
+          {data.compare.ticker} <span className="num">{other.size ? change(other.get(time ?? ""), other.get(base?.time ?? "")) : "no bars"}</span>
+          {" · "}{data.ticker} <span className="num">{change(candle?.close, base?.close)}</span>
+        </li>
+      )}
       {lines.map((l) => (
         <li key={l.name} style={{ color: l.colour }}>
           {l.name} <span className="num">{l.at.get(time ?? "")?.toFixed(2) ?? "–"}</span>
@@ -104,7 +126,7 @@ export function dayOf(t: Time | undefined): string | null {
 
 export function DrawChart({
   data, height = 560, tool, drawing, markerText = true, label = "Chart",
-  comments = NONE, onComment, onOpenComment, box: open = null, onRemovePane, steady = false,
+  comments = NONE, onComment, onOpenComment, box: open = null, onRemovePane, steady = false, log = false,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -117,6 +139,7 @@ export function DrawChart({
   const axis = useRef<HTMLDivElement>(null);
   const panes = data.panes ?? [];
   const [under, setUnder] = useState<number | null>(null); // the bar under the crosshair
+  const [since, setSince] = useState(0); // the first bar in view that both compared stocks have
 
   /** Put the comments and the open box where their bar and price are now. */
   const place = useRef(() => {});
@@ -131,7 +154,7 @@ export function DrawChart({
     const taken: { x: number; w: number; y: number }[] = [];
     for (const el of layer.current.querySelectorAll<HTMLElement>("[data-time]")) {
       const { time = "", price } = el.dataset;
-      const x = c.timeScale().timeToCoordinate(time as Time);
+      const x = c.timeScale().timeToCoordinate(toTime(time));
       const y = series.priceToCoordinate(Number(price));
       const isBox = el.classList.contains("comment-box");
       if (x === null || y === null || (!isBox && (x < 0 || x > width || y < 0 || y > tall))) {
@@ -164,7 +187,7 @@ export function DrawChart({
   const view = useRef<{ of: string; from: number; to: number } | null>(null); // from the last bar
   useEffect(() => {
     if (!box.current) return;
-    const of = `${data.ticker}|${data.timeframe}`;
+    const of = viewOf(data);
     const c = createChart(box.current, {
       height: height === "fill" ? 400 : height,
       autoSize: true,
@@ -173,6 +196,8 @@ export function DrawChart({
       timeScale: {
         borderColor: T.border,
         rightOffset: 8,
+        timeVisible: data.timeframe in MINUTES,
+        secondsVisible: false,
         // Hidden dates (Practice): the bars are named "day -3", not by their made-up dates
         ...(data.labels ? { tickMarkFormatter: (t: Time) => data.labels?.[dayOf(t) ?? ""] ?? "" } : {}),
       },
@@ -229,25 +254,52 @@ export function DrawChart({
         crosshairMarkerVisible: false,
         title: l.label,
       });
-      s.setData(l.pts.map((p) => ({ time: p.time as Time, value: p.value })));
+      s.setData(l.pts.map((p) => ({ time: toTime(p.time), value: p.value })));
     }
-    const pts = (l: { pts: { time: string; value: number }[] }) => l.pts.map((p) => ({ time: p.time as Time, value: p.value }));
+    // The other stock starts at this one's price on the first bar in view, so its line shows how
+    // it did from there; its real prices would squeeze the candles
+    const other = data.compare
+      ? c.addLineSeries({ color: COMPARE, lineWidth: 2, priceLineVisible: false, lastValueVisible: false })
+      : null;
+    let from = -1;
+    const rebase = (d: ChartData, again = false) => {
+      if (!other || !d.compare) return;
+      const left = Math.max(0, Math.ceil(c.timeScale().getVisibleLogicalRange()?.from ?? 0));
+      const known = new Map(d.compare.pts.map((p) => [p.time, p.value]));
+      const at = d.candles.findIndex((k, i) => i >= left && known.has(k.time));
+      if (at < 0 || (at === from && !again)) return;
+      from = at;
+      const scale = d.candles[at].close / known.get(d.candles[at].time)!;
+      other.setData(d.compare.pts.map((p) => ({ time: toTime(p.time), value: p.value * scale })));
+      setSince(at);
+    };
+    const pts = (l: { pts: { time: string; value: number }[] }) => l.pts.map((p) => ({ time: toTime(p.time), value: p.value }));
+    // On minute bars the VWAP starts anew each day: no line through the night from one to the next
+    const byDay = (list: { time: Time; value: number }[], d: ChartData) =>
+      d.timeframe in MINUTES
+        ? list.map((p, i) => (list[i + 1] && Math.floor(Number(p.time) / 86400) !== Math.floor(Number(list[i + 1].time) / 86400) ? { ...p, color: "transparent" } : p))
+        : list;
     let levels: IPriceLine[] = [];
     const fill = (d: ChartData) => {
-      price.setData(d.candles.map((k) => ({ time: k.time as Time, open: k.open, high: k.high, low: k.low, close: k.close })));
+      price.setData(
+        d.candles.map((k) => {
+          const faded = k.extended ? (k.close >= k.open ? T.upFade : T.downFade) : null;
+          return { time: toTime(k.time), open: k.open, high: k.high, low: k.low, close: k.close, ...(faded ? { color: faded, wickColor: faded } : {}) };
+        }),
+      );
       vol.setData(
-        d.candles.map((k) => ({ time: k.time as Time, value: k.volume, color: k.close >= k.open ? T.upFade : T.downFade })),
+        d.candles.map((k) => ({ time: toTime(k.time), value: k.volume, color: k.close >= k.open ? T.upFade : T.downFade })),
       );
       paneSeries.forEach((s, i) =>
         s.setData(
           d.candles.map((k, j) => {
             const v = d.panes?.[i].values[j];
-            return v === null || v === undefined ? { time: k.time as Time } : { time: k.time as Time, value: v };
+            return v === null || v === undefined ? { time: toTime(k.time) } : { time: toTime(k.time), value: v };
           }),
         ),
       );
       lineSeries.forEach((s, i) => s.setData(pts(d.lines[i])));
-      avwapSeries.forEach((s, i) => s.setData(pts(d.avwaps[i])));
+      avwapSeries.forEach((s, i) => s.setData(byDay(pts(d.avwaps[i]), d)));
       for (const l of levels) price.removePriceLine(l);
       levels = d.levels.map((lv) =>
         price.createPriceLine({
@@ -260,16 +312,18 @@ export function DrawChart({
         }),
       );
       price.setMarkers(
-        d.markers.map((m) => ({ ...m, time: m.time as Time, text: markerText ? m.text : "" })) as SeriesMarker<Time>[],
+        d.markers.map((m) => ({ ...m, time: toTime(m.time), text: markerText ? m.text : "" })) as SeriesMarker<Time>[],
       );
+      rebase(d, true);
       setHandle({ chart: c, series: price, data: d });
       built.current = { data: d, fill };
     };
     fill(data);
     const kept = steady && view.current?.of === of ? view.current : null;
     if (kept) c.timeScale().setVisibleLogicalRange({ from: kept.from + data.candles.length, to: kept.to + data.candles.length });
-    else if (data.visible) c.timeScale().setVisibleRange({ from: data.visible.from as Time, to: data.visible.to as Time });
+    else if (data.visible) c.timeScale().setVisibleRange({ from: toTime(data.visible.from), to: toTime(data.visible.to) });
     else c.timeScale().fitContent();
+    if (other) c.timeScale().subscribeVisibleLogicalRangeChange(() => built.current && rebase(built.current.data));
     setEl(box.current);
     // Told at every redraw (a scroll, a zoom, a new size), so the comments follow the bars
     let frame = 0;
@@ -295,6 +349,10 @@ export function DrawChart({
     if (built.current && built.current.data !== data) built.current.fill(data);
   }, [data]);
 
+  useEffect(() => {
+    handle?.chart.priceScale("right").applyOptions({ mode: log ? LOG : NORMAL });
+  }, [log, handle?.chart]);
+
   useEffect(() => place.current(), [comments, open, data]);
 
   return (
@@ -314,7 +372,7 @@ export function DrawChart({
         redraw={redraw}
         onComment={onComment}
       />
-      <LineNames data={data} bar={under} />
+      <LineNames data={data} bar={under} since={since} />
       {panes.length > 0 && (
         // The price scale runs on beside the panes, where its numbers mean nothing: covered
         <div ref={axis} className="pane-axis" aria-hidden="true" style={{ height: `calc((100% - 28px) * ${panes.length * PANE})` }} />

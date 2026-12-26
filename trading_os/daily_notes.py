@@ -17,7 +17,7 @@ from pathlib import Path
 import pandas as pd
 
 from trading_os.journal import normalize_ticker
-from trading_os.store import PARQUET_OPTIONS, unique_stamp
+from trading_os.store import unique_stamp, write_whole
 
 COLUMNS = ["note_id", "action", "note_date", "text", "tags", "saved_ts"]
 TICKER = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
@@ -43,7 +43,7 @@ def _write(data_dir: Path, row: dict) -> None:
     out = folder(data_dir) / str(row["saved_ts"].year)
     out.mkdir(parents=True, exist_ok=True)
     frame = pd.DataFrame([row], columns=COLUMNS)
-    frame.to_parquet(out / f"{row['saved_ts']:%Y%m%dT%H%M%S%f}.parquet", **PARQUET_OPTIONS)
+    write_whole(frame, out / f"{row['saved_ts']:%Y%m%dT%H%M%S%f}.parquet")
 
 
 def add(data_dir, text: str, note_date: dt.date | None = None, typed_tags: str = "") -> str:

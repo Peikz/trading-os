@@ -17,7 +17,6 @@ vi.mock("../components/DrawChart", async (orig) => ({
     return <div data-testid="chart">{p.data.ticker} · {p.data.candles.length} bars · {p.tool}</div>;
   },
 }));
-vi.mock("../components/IntradayChart", () => ({ IntradayChart: () => <div /> }));
 
 const chart = (ticker: string) => ({
   ticker,
@@ -46,6 +45,7 @@ const row = (ticker: string, grade: string, chg: number | null, last: number | n
   ticker, grade, setup: grade ? "EP 10:30" : "", last, chg_pct: chg, rvol: 2.5, signal_id: null,
 });
 
+let extra: Record<string, unknown> = {};
 function routes() {
   return mockApi({
     "GET /api/chart-lists": {
@@ -80,12 +80,23 @@ function routes() {
     [`GET /api/chart/${C}/notes`]: { notes: [], daily: [] },
     [`GET /api/chart/${A}/notes`]: { notes: [], daily: [] },
     [`GET /api/chart/${B}/notes`]: { notes: [], daily: [] },
+    ...extra,
   });
+}
+
+function mockApiLive() {
+  const live = { keys: true, state: "regular", at: "11:07", poll: 10, note: null };
+  extra = {
+    "GET /api/live": { on: true, state: "regular", at: "11:07", poll: 10, quotes: { [A]: { last: 12.34, chg_pct: 23.4 } } },
+    "GET /api/chart/": (url: string) => ({ ...chart(decodeURIComponent(url.split("?")[0].split("/")[3])), live }),
+  };
+  return routes();
 }
 
 const urls = (calls: { method: string; url: string }[]) => calls.map((c) => c.url);
 
 beforeEach(() => {
+  extra = {};
   window.localStorage.clear();
   window.location.hash = "#/chart";
   syncFromRoute(new URLSearchParams("s=&list="));
@@ -126,7 +137,7 @@ describe("ChartWorkspace", () => {
     expect(screen.queryByRole("button", { name: "Formula" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "W" }));
     await waitFor(() => expect(settings().interval).toBe("W"));
-    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "TradingView chart" }));
     expect(await screen.findByTestId("chart")).toBeInTheDocument();
     expect(screen.queryByTitle("TradingView chart")).not.toBeInTheDocument();
   });
@@ -352,6 +363,40 @@ describe("ChartWorkspace, chart first", () => {
 });
 
 describe("barOf", () => {
+  it("asks for minute bars, a compared stock and fewer hours, and goes back to the newest day on another stock", async () => {
+    const calls = routes();
+    render(<ChartWorkspace params={new URLSearchParams()} />);
+    await screen.findByTestId("chart");
+    const asked = () => new URLSearchParams(urls(calls).filter((u) => u.startsWith(`/api/chart/`) && u.includes("timeframe=")).pop()!.split("?")[1]);
+    expect(asked().get("live_bar")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Bars: minutes" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "5 minutes" }));
+    await waitFor(() => expect(asked().get("timeframe")).toBe("5m"));
+    expect(screen.queryByRole("button", { name: "Replay" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Lines" }));
+    fireEvent.click(screen.getByLabelText("Pre-market and after hours"));
+    fireEvent.change(screen.getByLabelText("Last day shown"), { target: { value: "2026-05-29" } });
+    fireEvent.change(screen.getByLabelText("Compare with a stock"), { target: { value: "xzqx" } });
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    await waitFor(() => expect(asked().get("compare")).toBe(B));
+    expect([asked().get("ext"), asked().get("day")]).toEqual(["false", "2026-05-29"]);
+    fireEvent.click(screen.getByRole("button", { name: "Next stock" }));
+    await waitFor(() => expect(asked().get("day")).toBeNull());
+    expect(asked().get("compare")).toBe(B);
+  });
+
+  it("shows the last trades in the bar and the list, and drops TradingView, when the keys are set", async () => {
+    mockApiLive();
+    render(<ChartWorkspace params={new URLSearchParams()} />);
+    expect(await screen.findByRole("img", { name: /^Live: the last trade at 11:07 New York/ })).toBeInTheDocument();
+    expect(document.querySelector(".ws-bar .price")).toHaveTextContent("12.34");
+    const table = screen.getByRole("table", { name: "List: Today's hits" });
+    expect(within(table).getByText("12.34")).toBeInTheDocument();
+    expect(within(table).getByText("+23.40%")).toBeInTheDocument();
+    await screen.findByTestId("chart");
+    expect(screen.queryByRole("button", { name: "TradingView chart" })).not.toBeInTheDocument();
+  });
+
   it("puts a day on the bar it belongs to", () => {
     const bars = ["2026-06-01", "2026-06-08", "2026-06-15"].map((time) => ({ time }));
     expect(barOf(bars, "2026-06-10")).toBe("2026-06-08"); // inside a weekly bar

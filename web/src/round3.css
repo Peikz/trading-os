@@ -273,6 +273,8 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
   .ws-bar .bar-controls { gap: 4px; margin-left: 0; }
   .ws-bar .bar-controls > .popover-wrap > button { padding: 0 6px; }
   .ws-bar .chip-toggle { padding: 0 5px; }
+  .ws-bar .frames .popover-wrap > button svg { display: none; }
+  .ws-bar .frames .seg button { padding: 0 8px; min-width: 0; }
 }
 
 /* Facts on the stock */
@@ -379,4 +381,22 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
   .replay-bar button, .replay-bar input { min-height: 44px; }
   .replay-bar .icon-btn { min-width: 44px; }
   .replay-bar input { font-size: 16px; }
+}
+
+/* One chart (27 Dec 2026): minute bars, live prices, log scale and compare */
+.frames { display: flex; align-items: center; gap: 4px; }
+.frames .popover-wrap > button { padding: 0 6px; white-space: nowrap; }
+.frames .popover-wrap > button.on { background: var(--accent-tint); color: var(--accent-text); border-color: var(--accent-line); }
+.frame-menu { width: 150px; display: grid; gap: 2px; }
+.frame-menu button { justify-content: flex-start; text-align: left; }
+.frame-menu button.on { background: var(--accent-tint); color: var(--accent-text); }
+.live-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--up, #26a69a); }
+.live-dot.pre, .live-dot.post { background: #f5a524; }
+.live-note { position: absolute; left: 12px; right: 90px; bottom: 60px; margin: 0; z-index: 2; font-size: 12px; pointer-events: none; }
+.log-btn { position: absolute; right: 4px; bottom: 2px; z-index: 3; min-height: 24px; height: 24px; padding: 0 8px; font-size: 12px; }
+.log-btn.on { background: var(--accent-tint); color: var(--accent-text); }
+@media (max-width: 640px) {
+  .popover.frame-menu { width: auto; }
+  .frame-menu button { min-height: 44px; }
+  .log-btn { min-width: 44px; min-height: 28px; }
 }

@@ -28,6 +28,7 @@ from trading_os import (
     formula_bars,
     formulas,
     journal,
+    live_chart,
     long_history,
     my_watchlists,
     notify,
@@ -47,6 +48,14 @@ LEVEL_COLOURS = {"pivot": "#2da44e", "order stop": "#ef5350", "stop": "#ef5350",
 HIT_COLOUR = "#f2c94c"
 FORMULA_COLOUR = "#56ccf2"
 LIVE_MARKS = {630: "10:30"}  # the live intraday chart: the EP entry time
+STUDY_DAY = (
+    "One day from the minute study. Every day and live bars need the Alpaca keys on this PC: run "
+    "scripts\\set_local_secrets.ps1, then restart the dashboard."
+)
+NO_MINUTES = (
+    "Minute bars and live prices need the Alpaca keys on this PC: run "
+    "scripts\\set_local_secrets.ps1, then restart the dashboard."
+)
 NO_KEYS = (
     "Live minute bars need the Alpaca keys where the dashboard runs (ALPACA_API_KEY_ID and "
     "ALPACA_API_SECRET_KEY in its environment)."
@@ -65,10 +74,11 @@ def release(data_dir: Path, tag: str, pattern: str = "*") -> Path:
     return remote_data.CACHE / tag
 
 
-def bars(data_dir: Path, ticker: str, period: str = "2y") -> pd.DataFrame:
-    """Daily bars: 2 years (the compact bars-2y file) or 10 years (Alpaca's yearly files)."""
+def bars(data_dir: Path, ticker: str, period: str = "2y", live: bool = True) -> pd.DataFrame:
+    """Daily bars: 2 years (the compact bars-2y file) or 10 years (Alpaca's yearly files).
+    `live`: with today's candle so far from TradingView (2 years only)."""
     if period == "2y":
-        return board_data.daily_bars(Path(data_dir), ticker)
+        return board_data.daily_bars(Path(data_dir), ticker, live)
     import pyarrow.dataset as ds
 
     files = sorted(release(data_dir, "bars-alpaca", "*.parquet").glob("*.parquet"))
@@ -267,14 +277,15 @@ def payload(
     last bar when saved so), markers for scan hits and fills, and the price levels. `sessions`:
     the bars shown at first (all are sent, so you can scroll back). `formula`: a yes/no formula
     (`trading_os.formulas`), a dot over every shown bar where it was true.
-    `panes`: what to draw under the price (`pane_lines`); `bench`: QQQ's daily bars."""
+    `panes`: what to draw under the price (`pane_lines`); `bench`: QQQ's daily bars.
+    Minute candles (`live_chart.candles`) go the same way, `sessions` then counts candles."""
     data = daily.sort_values("session_date").reset_index(drop=True)
     if data.empty:
         return {"candles": [], "lines": [], "avwaps": [], "trend": [], "markers": [],
                 "levels": [], "visible": None, "formula": None, "panes": []}  # fmt: skip
     if fills is not None and "session_date" not in fills and "trade_date" in fills:
         fills = fills.rename(columns={"trade_date": "session_date"})
-    coarse = timeframe in ("Weekly", "Monthly")  # not daily: no AVWAPs or trend lines
+    coarse = timeframe != "Daily"  # no AVWAPs or trend lines
     if timeframe == "Weekly":
         data = chart_series.weekly(data)
         hits, fills = to_weeks(hits, data), to_weeks(fills, data)
@@ -285,7 +296,8 @@ def payload(
         hits, fills = to_weeks(hits, data, "M"), to_weeks(fills, data, "M")
         bench = chart_series.monthly(bench) if bench is not None and len(bench) else bench
         sessions = max(sessions // 21, 12) if sessions else None
-    data["time"] = [_day(d) for d in data["session_date"]]
+    if "time" not in data:  # minute candles bring their own
+        data["time"] = [_day(d) for d in data["session_date"]]
     candles = [
         {"time": t, "open": float(o), "high": float(h), "low": float(lo), "close": float(c),
          "volume": float(v)}
@@ -513,46 +525,61 @@ def prior_close(daily: pd.DataFrame, day) -> float | None:
     return float(prior.iloc[-1]) if len(prior) else None
 
 
-def intraday_payload(
-    minutes: pd.DataFrame,
-    every: int = 1,
-    prev_close: float | None = None,
-    levels: Mapping[str, float] | None = None,
-    mark_minutes: Mapping[int, str] | None = None,
+MINUTES_SHOWN = 180  # candles in view when a minute chart opens
+
+
+def minute_payload(
+    data: pd.DataFrame,
+    timeframe: str,
+    *,
+    lines: list[str],
+    levels: Mapping[str, float] | None,
+    prev_close: float | None,
+    formula: str,
+    panes: list[str],
+    bench: pd.DataFrame | None,
 ) -> dict:
-    """One day's `every`-minute candles for a Lightweight Chart: times as UTC seconds shifted
-    to New York wall time (so the axis reads New York), the VWAP from the 09:30 open, whether
-    each bar is outside regular hours, the prior close and the levels. `mark_minutes`: minute
-    after midnight -> text, marked on the first candle at or after it (the live chart's 10:30,
-    the EP entry time)."""
-    if minutes.empty:
-        return {"candles": [], "vwap": [], "levels": [], "markers": []}
-    if "vwap" not in minutes:
-        minutes = minutes.assign(vwap=float("nan"))
-    data = ichart.resample_minutes(minutes, every)
-    vwap = ichart.session_vwap(data)
-    wall = [int(pd.Timestamp(t.replace(tzinfo=None)).timestamp()) for t in data["ts"]]
-    candles = [
-        {"time": w, "open": float(o), "high": float(h), "low": float(lo), "close": float(c),
-         "volume": float(v), "extended": not 570 <= int(m) < 960}
-        for w, o, h, lo, c, v, m in zip(wall, data["open"], data["high"], data["low"],
-                                        data["close"], data["volume"], data["minute"],
-                                        strict=True)
-    ]  # fmt: skip
-    vw = [
-        {"time": w, "value": round(float(v), 4)} for w, v in zip(wall, vwap, strict=True) if v == v
-    ]
-    lv = [
-        {"name": k, "price": float(v), "colour": LEVEL_COLOURS.get(k, "#8b949e")}
-        for k, v in (levels or {}).items()
-        if v is not None and v == v
-    ]
-    if prev_close is not None:
-        lv.append({"name": "prior close", "price": float(prev_close), "colour": "#8b949e"})
-    markers = []
-    for minute, text in (mark_minutes or {}).items():
-        at = next((w for w, m in zip(wall, data["minute"], strict=True) if int(m) >= minute), None)
-        if at is not None:
-            markers.append({"time": at, "position": "aboveBar", "shape": "arrowDown",
-                            "color": "#9e9e9e", "text": text})  # fmt: skip
-    return {"candles": candles, "vwap": vw, "levels": lv, "markers": markers}
+    """Minute candles (`live_chart.candles`) as the Chart draws them: like the daily ones, plus
+    each day's VWAP, the close before the newest day, and a mark at its 10:30 (when an EP is
+    bought)."""
+    body = payload(
+        data, timeframe=timeframe, lines=lines, sessions=MINUTES_SHOWN, levels=levels,
+        formula=formula, panes=panes, bench=bench,
+    )  # fmt: skip
+    if data.empty:
+        return body
+    for candle, extended in zip(body["candles"], data["extended"], strict=True):
+        candle["extended"] = bool(extended)
+    body["avwaps"] = [{"name": "VWAP", "colour": "#4c8dff", "pts": live_chart.vwap_points(data)}]
+    if levels is not None and prev_close is not None:
+        body["levels"].append({"name": "prior close", "price": prev_close, "colour": "#8b949e"})
+    newest = data["session_date"].dt.normalize() == data["session_date"].iloc[-1].normalize()
+    for minute, text in LIVE_MARKS.items():
+        at = data.loc[newest & (data["minute"] >= minute), "time"]
+        if len(at):
+            body["markers"].append(
+                {
+                    "time": at.iloc[0],
+                    "position": "aboveBar",
+                    "shape": "arrowDown",
+                    "color": "#9e9e9e",
+                    "text": text,
+                }
+            )
+    body["markers"].sort(key=lambda m: m["time"])
+    return body
+
+
+def compare_points(times: list[str], other: pd.DataFrame, timeframe: str) -> list[dict]:
+    """Another stock's closes on the bars shown."""
+    if other.empty:
+        return []
+    if "time" not in other:
+        other = other.sort_values("session_date").reset_index(drop=True)
+        if timeframe == "Weekly":
+            other = chart_series.weekly(other)
+        elif timeframe == "Monthly":
+            other = chart_series.monthly(other)
+        other = other.assign(time=[_day(d) for d in other["session_date"]])
+    close = dict(zip(other["time"], other["close"], strict=True))
+    return [{"time": t, "value": float(close[t])} for t in times if t in close]

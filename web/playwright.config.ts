@@ -5,6 +5,17 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = Number(process.env.E2E_PORT ?? 8765);
+export const LIVE_PORT = PORT + 1000; // the same app with a stand-in for live prices (live.spec.ts)
+
+const server = (port: number, more = "") => ({
+  command: `uv run --group api python -m tests.e2e.serve --port ${port}${more}`,
+  cwd: "..",
+  url: `http://127.0.0.1:${port}/api/health`,
+  reuseExistingServer: false, // a fresh repo each run: the tests write to it
+  timeout: 120_000,
+  stdout: "pipe" as const,
+  stderr: "pipe" as const,
+});
 
 export default defineConfig({
   testDir: "e2e",
@@ -21,13 +32,5 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
     viewport: { width: 1400, height: 1000 },
   },
-  webServer: {
-    command: `uv run --group api python -m tests.e2e.serve --port ${PORT}`,
-    cwd: "..",
-    url: `http://127.0.0.1:${PORT}/api/health`,
-    reuseExistingServer: false, // a fresh repo each run: the tests write to it
-    timeout: 120_000,
-    stdout: "pipe",
-    stderr: "pipe",
-  },
+  webServer: [server(PORT), server(LIVE_PORT, " --live")],
 });

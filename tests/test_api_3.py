@@ -14,7 +14,7 @@ from api.main import create_app  # noqa: E402
 from tests.test_api import SESSION, A, B  # noqa: E402
 from tests.test_api import data as base_data  # noqa: E402, F401
 from tests.test_api_pages import data  # noqa: E402, F401
-from trading_os import chart_view, daily_notes, dashboard, journal  # noqa: E402
+from trading_os import daily_notes, dashboard, journal  # noqa: E402
 
 
 @pytest.fixture
@@ -110,16 +110,3 @@ def test_daily_notes_add_edit_filter_and_delete(data, client):  # noqa: F811
     assert client.delete(f"/api/journal/daily-notes/{nid}").status_code == 404
     assert client.post("/api/journal/daily-notes", json={"text": " "}).status_code == 400
     assert len(daily_notes.events(data)) == 4  # add, add, edit, remove: kept for good
-
-
-def test_the_live_intraday_chart_marks_1030():
-    ts = pd.date_range("2026-10-30 14:25", periods=10, freq="min", tz="UTC")  # 10:25-10:34 NY
-    ts = ts.tz_convert("America/New_York")
-    minutes = pd.DataFrame({
-        "ts": ts, "minute": ts.hour * 60 + ts.minute, "open": 1.0, "high": 1.0, "low": 1.0,
-        "close": 1.0, "volume": 1.0,
-    })  # fmt: skip
-    out = chart_view.intraday_payload(minutes, 1, None, None, chart_view.LIVE_MARKS)
-    [mark] = out["markers"]
-    assert mark["text"] == "10:30" and mark["time"] == out["candles"][5]["time"]
-    assert chart_view.intraday_payload(minutes)["markers"] == []

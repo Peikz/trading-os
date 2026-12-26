@@ -33,7 +33,7 @@ import pandas as pd
 
 from trading_os import alert_conditions
 from trading_os.manage import HOLD_SETUPS
-from trading_os.store import PARQUET_OPTIONS, unique_stamp
+from trading_os.store import unique_stamp, write_whole
 
 # An edit is the same alert_id added again: its newest row counts. Files from before 25 Dec 2026
 # have no conditions, repeat or until.
@@ -67,7 +67,7 @@ def _write(data_dir: Path, rows: list[dict]) -> None:
     out.mkdir(parents=True, exist_ok=True)
     stamp = rows[0]["saved_ts"]
     frame = pd.DataFrame(rows, columns=COLUMNS)
-    frame.to_parquet(out / f"{stamp:%Y%m%dT%H%M%S%f}.parquet", **PARQUET_OPTIONS)
+    write_whole(frame, out / f"{stamp:%Y%m%dT%H%M%S%f}.parquet")
 
 
 def add(

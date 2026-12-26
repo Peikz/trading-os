@@ -14,9 +14,9 @@ type Speed = (typeof SPEEDS)[number][0];
 const LONG = "#3fb950";
 const SHORT = "#f85149";
 
-export function useReplay(symbol: string, data: ChartData | null) {
+/** `day` is kept by the page: the chart it asks for depends on it. */
+export function useReplay(symbol: string, data: ChartData | null, day: string | null, setDay: (d: string | null) => void) {
   const [mode, setMode] = useState<"off" | "pick" | "on">("off");
-  const [day, setDay] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<Speed>("1");
   const [trades, setTrades] = useState<ReplayTrade[]>([]);
@@ -25,7 +25,7 @@ export function useReplay(symbol: string, data: ChartData | null) {
     setDay(null);
     setPlaying(false);
     setTrades([]);
-  }, []);
+  }, [setDay]);
   useEffect(() => stop, [symbol, stop]); // another stock ends it
   const start = (d: string) => {
     setMode("on");
@@ -37,7 +37,7 @@ export function useReplay(symbol: string, data: ChartData | null) {
   const now: ReplayAt | null = mode === "on" && data?.ticker === symbol ? (data.replay ?? null) : null;
   const go = useCallback((to: string | null | undefined) => {
     if (to) setDay(to);
-  }, []);
+  }, [setDay]);
   // Playing waits for each day's answer before the next one's clock starts
   useEffect(() => {
     if (!playing || !now) return;

@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { api, type BoardRow, type ChartData, type ChartListRow, type PositionCard, type SavedMark } from "../../api";
 import { GradeBadge } from "../../components/Card";
 import { usd } from "../../format";
-import { IntradaySection, TypeIn } from "../../pages/Chart";
+import { TypeIn } from "../../pages/Chart";
 import { Icon } from "../../ui/Icon";
 import { Numbers } from "../today/PlanCard";
 import { NotesTab } from "./NotesTab";
@@ -89,7 +89,6 @@ export function BottomPanel({
             <>
               <SavedLines ticker={symbol} data={data} version={drawingsVersion} onSaved={onSaved} onMessage={onMessage} />
               <TypeIn ticker={symbol} data={data} onSaved={onSaved} onMessage={onMessage} />
-              <IntradaySection ticker={symbol} />
               <p className="muted hint">{data.note}</p>
               <a href={data.tradingview} target="_blank" rel="noreferrer">
                 Open in TradingView

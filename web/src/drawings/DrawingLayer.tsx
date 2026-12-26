@@ -103,7 +103,7 @@ export function DrawingLayer(props: Props) {
     setDraft(null);
     setDrag(null);
     setMeasured(null);
-  }, [handle]);
+  }, [handle?.chart]); // not at every new price: a half-made drawing stays while the bars move
 
   useEffect(() => {
     if (!box) return;

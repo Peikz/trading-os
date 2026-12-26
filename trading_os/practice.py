@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from trading_os.clock import _calendar
-from trading_os.store import PARQUET_OPTIONS, unique_stamp
+from trading_os.store import unique_stamp, write_whole
 
 POOLS = ("practice", "exam")
 BOOKS = ("long", "short")
@@ -145,7 +145,7 @@ def save_note(data_dir: Path, signal_id: str, note: str) -> None:
     frame = pd.DataFrame(
         [{"signal_id": signal_id, "note": str(note), "saved_ts": stamp}], columns=NOTE_COLUMNS
     )
-    frame.to_parquet(out / f"{stamp:%Y%m%dT%H%M%S%f}.parquet", **PARQUET_OPTIONS)
+    write_whole(frame, out / f"{stamp:%Y%m%dT%H%M%S%f}.parquet")
 
 
 def session_dates(entry_date, rel_days) -> list[pd.Timestamp]:
@@ -227,7 +227,7 @@ def save_answer(
         ],
         columns=ANSWER_COLUMNS,
     )
-    frame.to_parquet(out / f"{stamp:%Y%m%dT%H%M%S%f}.parquet", **PARQUET_OPTIONS)
+    write_whole(frame, out / f"{stamp:%Y%m%dT%H%M%S%f}.parquet")
 
 
 def _split(joined: pd.DataFrame, mask: pd.Series) -> dict:

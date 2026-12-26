@@ -1,43 +1,31 @@
 // A second chart of the same stock beside the first (Emil, 23 Dec 2026), weekly unless you pick
 // another: the same lines, arrows, levels and drawings, to look at. Drawing and comments are on the first.
-import { useEffect, useState } from "react";
-import { api, type ChartData, type ChartQuery } from "../../api";
+import { useMemo } from "react";
+import type { ChartQuery } from "../../api";
 import { DrawChart } from "../../components/DrawChart";
-import type { Drawing } from "../../drawings/model";
-import { Segmented } from "../../ui/kit";
+import { type Drawing, MINUTES, visibleOn } from "../../drawings/model";
+import { useChartData } from "../../live/useLive";
+import { Frames } from "./Frames";
 
-export type Frame = "Daily" | "Weekly" | "Monthly";
-const FRAMES = [["Daily", "D"], ["Weekly", "W"], ["Monthly", "M"]] as const;
+export type Frame = string;
 
-export function SecondChart({ symbol, q, frame, onFrame, version, drawings }: { symbol: string; q: ChartQuery; frame: Frame; onFrame: (f: Frame) => void; version: number; drawings: Drawing[] }) {
-  const [data, setData] = useState<ChartData | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!symbol) return setData(null);
-    let live = true;
-    const timer = setTimeout(() => {
-      // A weekly or monthly chart shows all its history; no dots or panes, which belong to the first
-      api.chart(symbol, { ...q, timeframe: frame, span: frame === "Daily" ? q.span : "All", formula: "", panes: [] }).then(
-        (d) => {
-          if (!live) return;
-          setData(d);
-          setError(null);
-        },
-        (e: Error) => live && setError(e.message),
-      );
-    }, 120);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [symbol, q, frame, version]);
+export function SecondChart({ symbol, q, frame, onFrame, version, drawings, log }: { symbol: string; q: ChartQuery; frame: Frame; onFrame: (f: Frame) => void; version: number; drawings: Drawing[]; log: boolean }) {
+  // The replay goes by day, week or month
+  const shown = q.until && frame in MINUTES ? "Daily" : frame;
+  const asked = useMemo(
+    // A weekly or monthly chart shows all its history; no dots or panes, which belong to the first
+    () => ({ ...q, timeframe: shown, span: shown === "Weekly" || shown === "Monthly" ? "All" : q.span, formula: "", panes: [], day: undefined }),
+    [q, shown],
+  );
+  const { data, error } = useChartData(symbol, asked, version);
   const fresh = data !== null && data.ticker === symbol;
   return (
     <div className={`ws-chart second${fresh ? "" : " stale"}`}>
       {error && <p className="error ws-note">{error}</p>}
-      {data && data.candles.length > 0 && <DrawChart data={data} height="fill" markerText={false} tool="none" drawing={{ drawings: fresh ? drawings : [] }} label="Second chart" steady={q.until !== undefined} />}
+      {data && data.candles.length > 0 && <DrawChart data={data} height="fill" markerText={false} tool="none" drawing={{ drawings: fresh ? drawings.filter((d) => visibleOn(d, data.timeframe)) : [] }} label="Second chart" steady={q.until !== undefined || !!data.live?.poll} log={log} />}
+      {data && fresh && data.candles.length === 0 && <p className="muted ws-empty">{data.live?.note ?? `No bars for ${symbol} here.`}</p>}
       <div className="second-frames">
-        <Segmented label="Second chart bars" options={FRAMES} value={frame} onPick={onFrame} />
+        <Frames label="Second chart bars" value={shown} onPick={onFrame} minutes={!q.until} />
       </div>
     </div>
   );
