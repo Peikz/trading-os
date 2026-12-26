@@ -365,3 +365,18 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
   .alert-form input, .alert-form select { font-size: 16px; min-height: 44px; max-width: 100%; }
   .alert-box { position: fixed; top: auto; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); left: 0; transform: none; width: 100%; max-height: 72dvh; z-index: 34; border-radius: var(--r) var(--r) 0 0; }
 }
+
+/* The replay's bar: above the chart, under it on a phone */
+.replay-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); padding: 6px var(--s1h); background: var(--accent-tint); border-bottom: 1px solid var(--accent-line); font-size: 13px; }
+.replay-bar .grow { flex: 1; }
+.replay-bar form, .replay-trade, .replay-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.replay-day { min-width: 130px; }
+.replay-trade input { width: 96px; }
+.ws-rail.seg .rail-replay { flex-direction: column; gap: 1px; width: 38px; min-height: 40px; font-size: 10px; font-weight: 500; }
+.chart.tool-replay { cursor: crosshair; }
+@media (max-width: 640px) {
+  .replay-bar { border-top: 1px solid var(--accent-line); padding: var(--s1); }
+  .replay-bar button, .replay-bar input { min-height: 44px; }
+  .replay-bar .icon-btn { min-width: 44px; }
+  .replay-bar input { font-size: 16px; }
+}

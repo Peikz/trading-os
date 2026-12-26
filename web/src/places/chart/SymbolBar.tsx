@@ -67,6 +67,9 @@ export interface BarProps {
   /** TradingView's chart is shown in the place of ours. */
   tv: boolean;
   onTv: () => void;
+  /** "off" when it can be started, null when this program can't replay yet. */
+  replay: "off" | "pick" | "on" | null;
+  onReplay: () => void;
 }
 
 /** `id` added to the panes, or taken away when it is there; never more than fit. */
@@ -235,6 +238,17 @@ function TvButton({ tv, onTv }: Pick<BarProps, "tv" | "onTv">) {
   );
 }
 
+/** Go back to a past day and play the chart forward from there. */
+function ReplayButton({ replay, onReplay, rail = false }: Pick<BarProps, "replay" | "onReplay"> & { rail?: boolean }) {
+  if (replay === null) return null;
+  return (
+    <button type="button" className={rail ? "rail-replay" : "chip-toggle"} aria-pressed={replay !== "off"} title={replay === "off" ? "Go back to a past day and play the chart forward from there" : "Stop the replay"} onClick={onReplay}>
+      {rail && <Icon name="replay" size={18} />}
+      Replay
+    </button>
+  );
+}
+
 export function Frames({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
   return (
     <Segmented
@@ -264,6 +278,7 @@ function TickerSearch({ symbol }: { symbol: string }) {
 }
 
 export function SymbolBar(p: BarProps) {
+  const replaying = p.replay === "on"; // today's lists, their numbers and TradingView's chart are put away
   const { last, chg } = quote(p.row, p.data, p.symbol);
   useNames();
   const name = nameOf(p.symbol);
@@ -302,12 +317,14 @@ export function SymbolBar(p: BarProps) {
             <ShowChips q={p.q} setQ={p.setQ} />
           </>
         )}
-        <TvButton tv={p.tv} onTv={p.onTv} />
+        {!replaying && <TvButton tv={p.tv} onTv={p.onTv} />}
       </span>
       <span className="grow" />
-      <span className="position muted num" aria-live="polite" title={p.position}>
-        {p.position}
-      </span>
+      {!replaying && (
+        <span className="position muted num" aria-live="polite" title={p.position}>
+          {p.position}
+        </span>
+      )}
       <button className={`ghost icon-btn${p.second ? " on" : ""}`} aria-label="Second chart" title="A second chart beside this one" aria-pressed={p.second} onClick={p.onSecond}>
         <Icon name="split" />
       </button>
@@ -316,9 +333,11 @@ export function SymbolBar(p: BarProps) {
           <Icon name="panel" />
         </button>
       )}
-      <button className="ghost icon-btn" title="List" aria-label={p.sideOpen ? "Hide the list" : "Show the list"} aria-expanded={p.sideOpen} onClick={p.onSide}>
-        <Icon name="table" />
-      </button>
+      {!replaying && (
+        <button className="ghost icon-btn" title="List" aria-label={p.sideOpen ? "Hide the list" : "Show the list"} aria-expanded={p.sideOpen} onClick={p.onSide}>
+          <Icon name="table" />
+        </button>
+      )}
     </header>
   );
 }
@@ -350,7 +369,7 @@ export function PhoneHeader(p: BarProps) {
         {p.row?.setup && <span>{p.row.setup}</span>}
         {p.row?.rvol != null && <span className="num">RVOL {p.row.rvol.toFixed(1)}</span>}
         <span className="grow" />
-        <span className="num">{p.position}</span>
+        {p.replay !== "on" && <span className="num">{p.position}</span>}
       </div>
     </header>
   );
@@ -362,6 +381,8 @@ export interface RailProps {
   enabled: boolean;
   /** false: this program can't set them from here yet. */
   alerts: boolean;
+  /** In a replay: no alerts and no comments, which are about today. */
+  replaying: boolean;
   magnet: boolean;
   onMagnet: () => void;
   /** null: nothing to undo on this stock. */
@@ -369,12 +390,15 @@ export interface RailProps {
 }
 
 /** Drawing tools: the vertical rail on a desktop, a row under the chart on a phone. */
-export function ToolRail({ tool, onTool, enabled, alerts, magnet, onMagnet, onUndo, phone = false }: RailProps & { phone?: boolean }) {
-  if (!enabled) return <div className="ws-rail" />;
+export function ToolRail({ replay = null, onReplay, tool, onTool, enabled, alerts, replaying, magnet, onMagnet, onUndo, phone = false }: RailProps & { phone?: boolean; replay?: BarProps["replay"]; onReplay?: () => void }) {
+  // On a wide window the top bar is full, so Replay sits here; it is there on weeks and months too
+  const start = !phone && onReplay && <ReplayButton rail replay={replay} onReplay={onReplay} />;
+  if (!enabled) return <div className="ws-rail seg">{start}</div>;
   const magnetTitle = "Magnet: points snap to a bar's open, high, low or close";
   return (
     <div className="ws-rail seg" role="group" aria-label="Tools">
-      {(phone ? PHONE_TOOLS : TOOLS).filter(([id]) => id !== "alert" || alerts).map(([id, icon, title]) => (
+      {start}
+      {(phone ? PHONE_TOOLS : TOOLS).filter(([id]) => replaying ? id !== "alert" && id !== "comment" : id !== "alert" || alerts).map(([id, icon, title]) => (
         <button key={id} title={title} aria-label={title} aria-pressed={tool === id} className={tool === id ? "on" : ""} onClick={() => onTool(tool === id ? "none" : id)}>
           <Icon name={icon} size={18} />
         </button>
@@ -390,11 +414,12 @@ export function ToolRail({ tool, onTool, enabled, alerts, magnet, onMagnet, onUn
   );
 }
 
-export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv"> & { rail: RailProps }) {
+export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv" | "replay" | "onReplay"> & { rail: RailProps }) {
   return (
     <div className="ws-tools-row">
       {p.rail.enabled && <ToolRail {...p.rail} phone />}
       <Frames q={p.q} setQ={p.setQ} />
+      {!p.tv && <ReplayButton replay={p.replay} onReplay={p.onReplay} />}
       {!p.tv && (
         <>
           <Indicators q={p.q} setQ={p.setQ} />
@@ -403,7 +428,7 @@ export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv"
           <ShowChips q={p.q} setQ={p.setQ} />
         </>
       )}
-      <TvButton tv={p.tv} onTv={p.onTv} />
+      {p.replay !== "on" && <TvButton tv={p.tv} onTv={p.onTv} />}
     </div>
   );
 }

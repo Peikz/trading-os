@@ -242,7 +242,7 @@ export function DrawingLayer(props: Props) {
         return;
       }
       if (!still) return;
-      if (q.tool === "comment") {
+      if (q.tool === "comment" || q.tool === "replay") {
         const at = pointAt(p);
         if (at) q.onComment?.({ ...at, time: q.handle!.data.candles[Math.max(0, Math.min(q.handle!.data.candles.length - 1, cur().scale()!.axis.index(at.time)))].time });
       } else {
@@ -335,7 +335,7 @@ export function DrawingLayer(props: Props) {
   }
   const active = selected && (shown.find((d) => d.id === selected.id) ?? selected);
   const steps = isDrawTool(tool) && onSave ? ALL_TOOLS.find(([id]) => id === tool)![2] : null;
-  const hint = tool === "comment" && onComment ? "Click where the comment goes." : steps?.[draft?.points.length ?? 0];
+  const hint = tool === "comment" && onComment ? "Click where the comment goes." : tool === "replay" ? "Click the bar to start from." : steps?.[draft?.points.length ?? 0];
   return (
     <>
       <svg className="drawings" width={s.width} height={s.height} role="group" aria-label="Drawings">

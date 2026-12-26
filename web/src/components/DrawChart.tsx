@@ -7,6 +7,7 @@ import {
   LineStyle,
   createChart,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type SeriesMarker,
   type Time,
@@ -21,7 +22,7 @@ import { LAYOUT, lineLook, T } from "./chartTheme";
 const NONE: never[] = [];
 
 export type { Point };
-export type Tool = "none" | "comment" | DrawTool;
+export type Tool = "none" | "comment" | "replay" | DrawTool;
 
 /** A comment on the chart: at its price, or (a note written elsewhere) an icon above its bar. */
 export interface ChartComment {
@@ -39,11 +40,13 @@ interface Props {
   drawing?: DrawingProps;
   label?: string; // the chart's name for a screen reader ("Chart")
   comments?: ChartComment[];
-  onComment?: (at: Point) => void; // the comment tool: a click on the chart
+  onComment?: (at: Point) => void; // the comment and replay tools: a click on the chart
   onOpenComment?: (id: string) => void;
   /** The box a comment is written in, kept beside its place on the chart. */
   box?: { at: Point; body: ReactNode } | null;
   onRemovePane?: (id: string) => void;
+  /** The replay: a new day's bars go into the same chart, which keeps its zoom and doesn't blink. */
+  steady?: boolean;
   markerText?: boolean; // false: the scan-hit and trade markers as arrows only (a busy chart)
 }
 
@@ -52,6 +55,10 @@ const VOLUME = 0.15;
 const PANE_COLOUR = "#7aa2f7";
 const BOX_W = 280;
 const BOX_H = 190;
+
+/** What a chart is built from: while this stays the same, new bars go into the lines it has. */
+const buildOf = (d: ChartData) =>
+  JSON.stringify([d.ticker, d.timeframe, d.period, d.lines.map((l) => l.name), d.avwaps.map((l) => l.name), (d.panes ?? []).map((p) => p.id)]);
 
 /** The top of pane `i` of `n`, as a share of the chart's height. */
 const paneTop = (i: number, n: number) => 1 - (n - i) * PANE;
@@ -97,7 +104,7 @@ export function dayOf(t: Time | undefined): string | null {
 
 export function DrawChart({
   data, height = 560, tool, drawing, markerText = true, label = "Chart",
-  comments = NONE, onComment, onOpenComment, box: open = null, onRemovePane,
+  comments = NONE, onComment, onOpenComment, box: open = null, onRemovePane, steady = false,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -151,9 +158,13 @@ export function DrawChart({
     }
   };
 
-  // Build the chart once per data set
+  // Build the chart once per data set; a replay only fills in the next day
+  const build = steady ? buildOf(data) : data;
+  const built = useRef<{ data: ChartData; fill: (d: ChartData) => void } | null>(null);
+  const view = useRef<{ of: string; from: number; to: number } | null>(null); // from the last bar
   useEffect(() => {
     if (!box.current) return;
+    const of = `${data.ticker}|${data.timeframe}`;
     const c = createChart(box.current, {
       height: height === "fill" ? 400 : height,
       autoSize: true,
@@ -176,9 +187,6 @@ export function DrawChart({
       wickDownColor: T.down,
     });
     candles.current = price;
-    price.setData(
-      data.candles.map((k) => ({ time: k.time as Time, open: k.open, high: k.high, low: k.low, close: k.close })),
-    );
     const vol = c.addHistogramSeries({ priceScaleId: "vol", priceFormat: { type: "volume" } });
     const drawnPanes = data.panes ?? [];
     const n = drawnPanes.length;
@@ -187,45 +195,31 @@ export function DrawChart({
       c.priceScale("right").applyOptions({ scaleMargins: { top: 0.06, bottom: foot + VOLUME + 0.02 } });
       c.priceScale("vol").applyOptions({ scaleMargins: { top: 1 - foot - VOLUME, bottom: foot + 0.01 } });
     } else c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-    drawnPanes.forEach((p, i) => {
+    const paneSeries = drawnPanes.map((p, i) => {
       const s = c.addLineSeries({
         color: PANE_COLOUR, lineWidth: 1, priceScaleId: `pane${i}`, priceLineVisible: false, lastValueVisible: false,
       });
       const top = paneTop(i, n);
       c.priceScale(`pane${i}`).applyOptions({ scaleMargins: { top: top + 0.045, bottom: 1 - top - PANE + 0.01 } });
-      s.setData(
-        data.candles.map((k, j) => {
-          const v = p.values[j];
-          return v === null || v === undefined ? { time: k.time as Time } : { time: k.time as Time, value: v };
-        }),
-      );
       for (const g of p.guides) {
         s.createPriceLine({ price: g, color: T.neutral, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: "" });
       }
+      return s;
     });
     c.subscribeCrosshairMove((e) => setUnder(e.logical === undefined ? null : Math.round(e.logical)));
-    vol.setData(
-      data.candles.map((k) => ({
-        time: k.time as Time,
-        value: k.volume,
-        color: k.close >= k.open ? T.upFade : T.downFade,
-      })),
+    const lineSeries = data.lines.map((l) =>
+      c.addLineSeries({ ...lineLook(l.name, l.colour), lineWidth: 1, priceLineVisible: false, lastValueVisible: false }),
     );
-    for (const l of data.lines) {
-      const s = c.addLineSeries({ ...lineLook(l.name, l.colour), lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
-      s.setData(l.pts.map((p) => ({ time: p.time as Time, value: p.value })));
-    }
-    for (const l of data.avwaps) {
-      const s = c.addLineSeries({
+    const avwapSeries = data.avwaps.map((l) =>
+      c.addLineSeries({
         color: l.colour,
         lineWidth: 2,
         lineStyle: LineStyle.Dotted,
         priceLineVisible: false,
         lastValueVisible: false,
         title: l.name,
-      });
-      s.setData(l.pts.map((p) => ({ time: p.time as Time, value: p.value })));
-    }
+      }),
+    );
     for (const l of ownLines ? data.trend : NONE) {
       const s = c.addLineSeries({
         color: l.colour,
@@ -237,23 +231,46 @@ export function DrawChart({
       });
       s.setData(l.pts.map((p) => ({ time: p.time as Time, value: p.value })));
     }
-    for (const lv of data.levels) {
-      price.createPriceLine({
-        price: lv.price,
-        color: lv.colour,
-        lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: lv.name,
-      });
-    }
-    price.setMarkers(
-      data.markers.map((m) => ({ ...m, time: m.time as Time, text: markerText ? m.text : "" })) as SeriesMarker<Time>[],
-    );
-    if (data.visible) c.timeScale().setVisibleRange({ from: data.visible.from as Time, to: data.visible.to as Time });
+    const pts = (l: { pts: { time: string; value: number }[] }) => l.pts.map((p) => ({ time: p.time as Time, value: p.value }));
+    let levels: IPriceLine[] = [];
+    const fill = (d: ChartData) => {
+      price.setData(d.candles.map((k) => ({ time: k.time as Time, open: k.open, high: k.high, low: k.low, close: k.close })));
+      vol.setData(
+        d.candles.map((k) => ({ time: k.time as Time, value: k.volume, color: k.close >= k.open ? T.upFade : T.downFade })),
+      );
+      paneSeries.forEach((s, i) =>
+        s.setData(
+          d.candles.map((k, j) => {
+            const v = d.panes?.[i].values[j];
+            return v === null || v === undefined ? { time: k.time as Time } : { time: k.time as Time, value: v };
+          }),
+        ),
+      );
+      lineSeries.forEach((s, i) => s.setData(pts(d.lines[i])));
+      avwapSeries.forEach((s, i) => s.setData(pts(d.avwaps[i])));
+      for (const l of levels) price.removePriceLine(l);
+      levels = d.levels.map((lv) =>
+        price.createPriceLine({
+          price: lv.price,
+          color: lv.colour,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: lv.name,
+        }),
+      );
+      price.setMarkers(
+        d.markers.map((m) => ({ ...m, time: m.time as Time, text: markerText ? m.text : "" })) as SeriesMarker<Time>[],
+      );
+      setHandle({ chart: c, series: price, data: d });
+      built.current = { data: d, fill };
+    };
+    fill(data);
+    const kept = steady && view.current?.of === of ? view.current : null;
+    if (kept) c.timeScale().setVisibleLogicalRange({ from: kept.from + data.candles.length, to: kept.to + data.candles.length });
+    else if (data.visible) c.timeScale().setVisibleRange({ from: data.visible.from as Time, to: data.visible.to as Time });
     else c.timeScale().fitContent();
     setEl(box.current);
-    setHandle({ chart: c, series: price, data });
     // Told at every redraw (a scroll, a zoom, a new size), so the comments follow the bars
     let frame = 0;
     price.attachPrimitive({
@@ -264,10 +281,19 @@ export function DrawChart({
     });
     return () => {
       cancelAnimationFrame(frame);
+      const range = c.timeScale().getVisibleLogicalRange();
+      const n = built.current?.data.candles.length ?? 0;
+      view.current = steady && range ? { of, from: range.from - n, to: range.to - n } : null;
       c.remove();
       chart.current = null;
+      built.current = null;
     };
-  }, [data, height, markerText, ownLines]);
+    // `data` itself is left out: in a replay the effect below fills it in
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [build, height, markerText, ownLines, steady]);
+  useEffect(() => {
+    if (built.current && built.current.data !== data) built.current.fill(data);
+  }, [data]);
 
   useEffect(() => place.current(), [comments, open, data]);
 
@@ -281,7 +307,7 @@ export function DrawChart({
       />
       <DrawingLayer
         {...(drawing ?? { drawings: NONE })}
-        handle={handle?.data === data ? handle : null}
+        handle={handle?.data === data || steady ? handle : null}
         box={el}
         tool={tool}
         share={1 - panes.length * PANE}

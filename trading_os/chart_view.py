@@ -391,6 +391,52 @@ def payload(
     }
 
 
+# --- the replay (Emil, 26 Dec 2026): the chart as it was at the close of a past day
+
+
+def replay_at(daily: pd.DataFrame, until: dt.date, timeframe: str = "Daily") -> tuple:
+    """(the bars up to `until`, where the replay stands). Everything the chart draws is worked
+    out from the cut bars, so nothing after that day is in the answer. `day` is the last session
+    shown, `prev` / `next` the day to ask for to step one bar of the `timeframe` (a week or month
+    is shown up to its last session), `left` the sessions still to come. `days`: on weekly and
+    monthly bars also the daily ones, which a practice trade's stop is checked on."""
+    data = daily.sort_values("session_date").reset_index(drop=True)
+    dates = [pd.Timestamp(d).date() for d in data["session_date"]]
+    n = sum(d <= until for d in dates)
+    if not n:
+        raise ValueError("No bars that far back.")
+
+    def bar(d: dt.date):
+        if timeframe == "Weekly":
+            return d - dt.timedelta(days=d.weekday())
+        return (d.year, d.month) if timeframe == "Monthly" else d
+
+    day, later = dates[n - 1], dates[n:]
+    before = [d for d in dates[:n] if bar(d) < bar(day)]
+    cut = data.iloc[:n]
+    days = [
+        {"time": _day(d), "open": float(o), "high": float(h), "low": float(lo), "close": float(c)}
+        for d, o, h, lo, c in zip(
+            dates, cut["open"], cut["high"], cut["low"], cut["close"], strict=False
+        )
+    ]
+    return cut, {
+        "day": _day(day),
+        "prev": _day(before[-1]) if before else None,
+        "next": _day([d for d in later if bar(d) == bar(later[0])][-1]) if later else None,
+        "left": len(later),
+        "days": days if timeframe in ("Weekly", "Monthly") else None,
+    }
+
+
+def up_to(frame: pd.DataFrame | None, day: dt.date) -> pd.DataFrame | None:
+    """The rows of a frame of hits or fills dated `day` or earlier."""
+    if frame is None or frame.empty:
+        return frame
+    column = "session_date" if "session_date" in frame else "trade_date"
+    return frame[pd.to_datetime(frame[column]) <= pd.Timestamp(day)]
+
+
 # --- minute bars
 
 

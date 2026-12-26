@@ -35,7 +35,7 @@ export function SecondChart({ symbol, q, frame, onFrame, version, drawings }: { 
   return (
     <div className={`ws-chart second${fresh ? "" : " stale"}`}>
       {error && <p className="error ws-note">{error}</p>}
-      {data && data.candles.length > 0 && <DrawChart data={data} height="fill" markerText={false} tool="none" drawing={{ drawings: fresh ? drawings : [] }} label="Second chart" />}
+      {data && data.candles.length > 0 && <DrawChart data={data} height="fill" markerText={false} tool="none" drawing={{ drawings: fresh ? drawings : [] }} label="Second chart" steady={q.until !== undefined} />}
       <div className="second-frames">
         <Segmented label="Second chart bars" options={FRAMES} value={frame} onPick={onFrame} />
       </div>
