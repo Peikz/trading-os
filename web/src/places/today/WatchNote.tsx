@@ -2,6 +2,7 @@
 // and a price alert pushed to your phone when the alert watcher sees it trade there.
 import { type RefObject, useEffect, useState } from "react";
 import { api, type Alert, type StockNote } from "../../api";
+import { alertText } from "../../alerts/AlertForm";
 import { Icon } from "../../ui/Icon";
 
 export const GREEN = "Flag green";
@@ -73,7 +74,7 @@ export function WatchNote({
   const alert = () => {
     const value = Number(level);
     if (!(value > 0)) return;
-    api.addAlert(ticker, value, side, "from Today").then((a) => {
+    api.addAlert({ ticker, level: value, direction: side, note: "from Today" }).then((a) => {
       setMine(a.alerts.filter((x) => x.ticker === ticker));
       onMessage(`Alert: ${ticker} ${side} ${value.toFixed(2)} (pushed to your phone when hit)`);
     }, fail);
@@ -135,7 +136,7 @@ export function WatchNote({
         </div>
         {mine.map((a) => (
           <p key={a.alert_id} className="muted hint">
-            Alert {a.direction} {a.level.toFixed(2)}
+            Alert {alertText(a)}
           </p>
         ))}
         <p className="muted hint">Pushed to your phone once when the alert watcher sees it trade there.</p>

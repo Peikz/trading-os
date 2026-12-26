@@ -1,6 +1,7 @@
 """Price-alert watcher (Emil, 22 Oct 2026): every minute of the regular session, live prices for
 last close's BO-Watch and MA-surf pivots, your open positions' stops and your own dashboard
-alerts; one push per event, to ntfy and Telegram (`trading_os/alerts.py`). The +2R add on open
+alerts with their conditions (RVOL, change, a moving average ...: `trading_os/alert_conditions.py`);
+one push per event, to ntfy and Telegram (`trading_os/alerts.py`). The +2R add on open
 EP/EP9M/Luk positions is switched off (`alerts.ADD_ALERT`). Runs on the PC for now, later on the
 server: `scripts\\start_alerts.ps1`. Facts only; nothing places orders.
 
@@ -27,12 +28,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from trading_os import alerts, clock, dashboard, notify
+from trading_os import alert_conditions, alerts, clock, dashboard, notify
 from trading_os.alpaca import AlpacaClient
 from trading_os.config import load_config
 from trading_os.logsafe import status
 
 OPEN, CLOSE = dt.time(9, 30), dt.time(16, 0)  # the regular session, New York
+LATE = dt.timedelta(minutes=16)  # the free feed's consolidated bars are 15 minutes late
 REFRESH_S = 300  # the watch list is rebuilt every 5 minutes (new alerts, a journal rebuild)
 
 
@@ -47,7 +49,7 @@ def watch_list(data_dir: Path, cfg, session: dt.date) -> pd.DataFrame:
     items = [
         alerts.pivot_items(last_close_candidates(data_dir, cfg, session), session),
         alerts.stop_items(positions, session),
-        alerts.own_items(alerts.current(data_dir)),
+        alerts.own_items(alerts.current(data_dir, session), session),
     ]
     if alerts.ADD_ALERT:
         sessions = clock.sessions_back(cfg.schedule, session, 15)
@@ -55,11 +57,70 @@ def watch_list(data_dir: Path, cfg, session: dt.date) -> pd.DataFrame:
     return pd.concat(items, ignore_index=True)
 
 
+def facts_of(client, session: dt.date, now: dt.datetime, prices: dict, history: dict) -> dict:
+    """What the conditions ask of each ticker in `prices`. `now` is New York time. The daily bars
+    are fetched once a session and kept in `history`."""
+    new = sorted(t for t in prices if (session, t) not in history)
+    midnight = dt.datetime.combine(session, dt.time(), dt.UTC)  # today's daily bar starts after it
+    if new:
+        start = midnight - dt.timedelta(days=420)
+        daily = client.bars(new, "1Day", start, midnight, adjustment="split", feed="sip")
+        for t in new:
+            history[session, t] = daily[daily["ticker"] == t].sort_values("ts")
+    opened = dt.datetime.combine(session, OPEN, now.tzinfo)
+    cut = max(opened, (now - LATE).replace(second=0, microsecond=0))
+    second = dt.timedelta(seconds=1)
+
+    def minutes(start: dt.datetime, end: dt.datetime, feed: str) -> pd.DataFrame:
+        span = (start.astimezone(dt.UTC), end.astimezone(dt.UTC))
+        return client.bars(sorted(prices), "1Min", *span, adjustment="raw", feed=feed)
+
+    late = minutes(opened, cut - second, "sip") if cut > opened else None
+    live = minutes(cut, now, "iex") if now > cut else None
+    known = [b for b in (late, live) if b is not None and len(b)]
+    today = pd.concat(known, ignore_index=True) if known else history[session, min(prices)].iloc[:0]
+    late = late if late is not None else today.iloc[:0]
+    return {
+        t: alert_conditions.facts(
+            history[session, t],
+            today[today["ticker"] == t].sort_values("ts"),
+            late[late["ticker"] == t],
+            price,
+        )
+        for t, price in prices.items()
+    }
+
+
+def with_conditions(
+    client, session: dt.date, now: dt.datetime, found: pd.DataFrame, history: dict
+) -> list[dict]:
+    """The hits whose conditions are all true too, with what was seen (`seen`)."""
+    asked = [(h, alert_conditions.load(h["conditions"])) for h in found.to_dict("records")]
+    asked = [(h, cs) for h, cs in asked if alert_conditions.in_time(cs, now)]
+    prices = {h["ticker"]: h["price"] for h, cs in asked if any(c["kind"] != "time" for c in cs)}
+    facts = facts_of(client, session, now, prices, history) if prices else {}
+    out = []
+    for h, cs in asked:
+        f = facts.get(h["ticker"], {})
+        if all(alert_conditions.met(c, f, now) for c in cs):
+            seen = [alert_conditions.seen(c, f, now) for c in cs if c["kind"] != "time"]
+            out.append(h | {"seen": seen})
+    return out
+
+
 def check(
-    data_dir: Path, cfg, client, session: dt.date, items: pd.DataFrame, push, now=None
+    data_dir: Path,
+    cfg,
+    client,
+    session: dt.date,
+    items: pd.DataFrame,
+    push,
+    now=None,
+    history: dict | None = None,
 ) -> int:
     """One pass: prices, new hits, one push each. Returns how many fired. The add items wait
-    until 15:45 New York (the study adds at the close)."""
+    until 15:45 New York (the study adds at the close). Alerts with conditions come last, so
+    their bars never hold up or stop the others."""
     now = now or dt.datetime.now(dt.UTC)
     if len(items) and clock.ny_time(cfg.schedule, now).time() < alerts.ADD_FROM:
         items = items[items["kind"] != "add"]
@@ -67,13 +128,32 @@ def check(
         return 0
     prices = client.latest_prices(items["ticker"])
     found = alerts.hits(items, prices, alerts.fired_keys(data_dir, session))
-    for hit in found.to_dict("records"):
+    more = found["conditions"].fillna("") != "" if "conditions" in found else found["key"].isna()
+
+    def fire(hit: dict) -> None:
         title, body = alerts.message(hit, clock.both_times(now))
         push(title, body)
-        alerts.record(data_dir, session, hit | {"fired_ts": now.isoformat()})
-        if hit["kind"] == "mine":
+        note = " · ".join([*(hit.get("seen") or []), *filter(None, [hit.get("note")])])
+        level = None if pd.isna(hit["level"]) else hit["level"]
+        done = hit | {"note": note, "level": level, "fired_ts": now.isoformat()}
+        alerts.record(data_dir, session, done)
+        if hit["kind"] == "mine" and hit.get("repeat") != "daily":
             alerts.end(data_dir, hit["key"].removeprefix("mine:"), action="fired")
-    return len(found)
+
+    plain = found[~more].to_dict("records")
+    for hit in plain:
+        fire(hit)
+    if not more.any():
+        return len(plain)
+    ny = clock.ny_time(cfg.schedule, now)
+    try:
+        rest = with_conditions(client, session, ny, found[more], {} if history is None else history)
+    except Exception as exc:  # noqa: BLE001 - no bars this minute; try again the next one
+        status(f"Alerts {ny:%H:%M} NY: conditions FAILED ({type(exc).__name__})")
+        rest = []
+    for hit in rest:
+        fire(hit)
+    return len(plain) + len(rest)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -104,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError("no push channel delivered")
 
     until = dt.time.fromisoformat(args.until) if args.until else None
+    history: dict = {}  # the daily bars behind the conditions, once a session
     items, built = pd.DataFrame(), None  # None: build the list on the first pass
     while True:
         now = clock.ny_time(cfg.schedule, dt.datetime.now(dt.UTC))
@@ -124,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
                 kinds = items["kind"].value_counts().to_dict() if len(items) else {}
                 status(f"Alerts {now:%H:%M} NY: watching {len(items)} {kinds}")
             try:
-                n = check(args.data_dir, cfg, client, session, items, push)
+                n = check(args.data_dir, cfg, client, session, items, push, history=history)
                 if n:
                     status(f"Alerts {now:%H:%M} NY: {n} sent")
             except Exception as exc:  # noqa: BLE001 - one missed minute; try the next one

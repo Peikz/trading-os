@@ -973,8 +973,7 @@ def search_view(query: str) -> None:
             places.append("an open position")
         own = alerts.current(data_dir)
         places += [
-            f"price alert {r['direction']} {r['level']:.2f}"
-            for r in own[own["ticker"] == ticker].to_dict("records")
+            f"price alert {alerts.text(r)}" for r in own[own["ticker"] == ticker].to_dict("records")
         ]
         st.markdown("**On**: " + (", ".join(places) if places else "no list, position or alert"))
         notes = stock_notes.current(data_dir, ticker)

@@ -56,11 +56,11 @@ test("every tool draws, is stored, and is there after a reload", async ({ page, 
   await expect(layer(page).locator('[data-tool="measure"]')).toHaveCount(0);
 
   await page.reload();
-  await expect(layer(page).locator("[data-id]")).toHaveCount(9);
+  await expect(layer(page).locator('[data-id]:not([data-tool="alert"])')).toHaveCount(9);
   // On the weekly bars they are shown; the tools are for the daily ones
   await page.getByRole("group", { name: "Bars" }).getByRole("button", { name: "W", exact: true }).click();
   await expect(page.getByRole("group", { name: "Tools" })).toHaveCount(0);
-  await expect(layer(page).locator("[data-id]")).toHaveCount(9);
+  await expect(layer(page).locator('[data-id]:not([data-tool="alert"])')).toHaveCount(9);
 });
 
 test("select, move, pull an end, colour, delete and undo; the zoom stays", async ({ page, request }) => {
@@ -107,7 +107,7 @@ test("select, move, pull an end, colour, delete and undo; the zoom stays", async
   await page.screenshot({ path: "test-results/drawing-selected.png" });
 
   await page.keyboard.press("Delete");
-  await expect(layer(page).locator("[data-id]")).toHaveCount(0);
+  await expect(layer(page).locator('[data-id]:not([data-tool="alert"])')).toHaveCount(0);
   await expect.poll(async () => (await stored(request)).length).toBe(0);
   await page.keyboard.press("Control+z");
   await expect.poll(async () => (await stored(request)).map((d) => d.colour)).toEqual(["#26a69a"]);
@@ -122,7 +122,7 @@ test("the empty chart still pans, and Esc puts a tool away", async ({ page, requ
   const at = await spots(page);
   await pick(page, "Horizontal ray");
   await page.mouse.click(...at(0.6, 0.3));
-  const ray = layer(page).locator("[data-id] line");
+  const ray = layer(page).locator('[data-id]:not([data-tool="alert"]) line');
   const x = async () => Number(await ray.getAttribute("x1"));
   const before = await x();
   await page.mouse.move(...at(0.5, 0.6));

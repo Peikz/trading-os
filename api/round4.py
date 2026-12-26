@@ -165,8 +165,7 @@ def register(app: FastAPI, ctx: Context, find_run, run_id, guide: Path = GUIDE) 
             places.append("an open position")
         own = alerts.current(root)
         places += [
-            f"price alert {r['direction']} {r['level']:.2f}"
-            for r in own[own["ticker"] == t].to_dict("records")
+            f"price alert {alerts.text(r)}" for r in own[own["ticker"] == t].to_dict("records")
         ]
         notes = stock_notes.current(root, t)
         tagged = daily_notes.current(root, t)

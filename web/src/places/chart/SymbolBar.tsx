@@ -19,6 +19,7 @@ const FRAMES = [["Daily", "D"], ["Weekly", "W"], ["Monthly", "M"]] as const;
 const TOOLS: [Tool, string, string][] = [
   ["none", "pan", "Pan, and select a drawing"],
   ...DRAW_TOOLS.map(([id, name]): [Tool, string, string] => [id, id, name]),
+  ["alert", "bell", "Price alert (click a price)"],
   ["comment", "comment", "Write a comment (click a bar)"],
 ];
 
@@ -357,6 +358,8 @@ export interface RailProps {
   tool: Tool;
   onTool: (t: Tool) => void;
   enabled: boolean;
+  /** false: this program can't set them from here yet. */
+  alerts: boolean;
   magnet: boolean;
   onMagnet: () => void;
   /** null: nothing to undo on this stock. */
@@ -364,12 +367,12 @@ export interface RailProps {
 }
 
 /** Drawing tools: the vertical rail on a desktop, a row under the chart on a phone. */
-export function ToolRail({ tool, onTool, enabled, magnet, onMagnet, onUndo }: RailProps) {
+export function ToolRail({ tool, onTool, enabled, alerts, magnet, onMagnet, onUndo }: RailProps) {
   if (!enabled) return <div className="ws-rail" />;
   const magnetTitle = "Magnet: points snap to a bar's open, high, low or close";
   return (
     <div className="ws-rail seg" role="group" aria-label="Tools">
-      {TOOLS.map(([id, icon, title]) => (
+      {TOOLS.filter(([id]) => id !== "alert" || alerts).map(([id, icon, title]) => (
         <button key={id} title={title} aria-label={title} aria-pressed={tool === id} className={tool === id ? "on" : ""} onClick={() => onTool(tool === id ? "none" : id)}>
           <Icon name={icon} size={18} />
         </button>

@@ -6,8 +6,10 @@ a short list and pushes one ntfy message per event, once:
 - pivot: last close's BO-Watch and MA-surf names (alert tier) trading over their pivot, with
   the plan's stop;
 - stop: an open position from the journal trading at or through its stop;
-- yours: alerts added on the dashboard (ticker, price, above or below, note), kept as
-  append-only events in the data repo under `data/my_alerts/`. They fire once and then end;
+- yours: alerts added on the dashboard (ticker, a price above or below, other conditions such
+  as RVOL (`trading_os/alert_conditions.py`), note), kept as append-only events in the data repo
+  under `data/my_alerts/`. They fire once and then end, or once a day until you remove them or
+  their last day is over;
 - add (switched off, Emil 23 Dec 2026: `ADD_ALERT`): an open hold-plan long (EP, EP9M, Luk
   flush ...) 2R up in sessions 1-10 after the entry, from 15:45 New York: the add rule from the
   10 Nov 2026 study (trading-os-data docs/research/2026-11-10-exits-adds-reentries.md): buy the
@@ -15,25 +17,37 @@ a short list and pushes one ntfy message per event, once:
   shares. Once per position.
 
 Prices: Alpaca's free real-time IEX feed (the latest trade), one request per 100 symbols.
-IEX volume is a small slice of the market, so alerts are on price only.
+IEX volume is a small slice of the market, so the volume conditions use the consolidated bars,
+about 15 minutes behind.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import re
 from pathlib import Path
 
 import pandas as pd
 
+from trading_os import alert_conditions
 from trading_os.manage import HOLD_SETUPS
 from trading_os.store import PARQUET_OPTIONS, unique_stamp
 
-COLUMNS = ["alert_id", "ticker", "level", "direction", "note", "action", "saved_ts"]
+# An edit is the same alert_id added again: its newest row counts. Files from before 25 Dec 2026
+# have no conditions, repeat or until.
+COLUMNS = [
+    "alert_id", "ticker", "level", "direction", "note", "action", "saved_ts",
+    "conditions", "repeat", "until",
+]  # fmt: skip
+SHOWN = ["alert_id", "ticker", "level", "direction", "note", "conditions", "repeat", "until"]
 DIRECTIONS = ("above", "below")
+REPEATS = ("once", "daily")
 PIVOT_SCANS = {"breakout_watch": "BO-Watch", "ma_surf": "MA-surf"}
-ITEM_COLUMNS = ["key", "kind", "ticker", "level", "direction", "note", "plan_stop"]
+ITEM_COLUMNS = [
+    "key", "kind", "ticker", "level", "direction", "note", "plan_stop", "conditions", "repeat",
+]  # fmt: skip
 ADD_ALERT = False  # off since 23 Dec 2026 (Emil); True brings the +2R add push back
 ADD_R = 2.0  # the add trigger, in R over the entry (Emil OK 10 Nov 2026)
 ADD_SESSIONS = 10  # sessions 1-10 after the entry session
@@ -56,25 +70,44 @@ def _write(data_dir: Path, rows: list[dict]) -> None:
     frame.to_parquet(out / f"{stamp:%Y%m%dT%H%M%S%f}.parquet", **PARQUET_OPTIONS)
 
 
-def add(data_dir: Path, ticker: str, level: float, direction: str, note: str = "") -> str:
-    """A new alert; returns its id."""
+def add(
+    data_dir: Path,
+    ticker: str,
+    level: float | None,
+    direction: str = "above",
+    note: str = "",
+    conditions: list[dict] | None = None,
+    repeat: str = "once",
+    until: dt.date | None = None,
+    alert_id: str | None = None,
+) -> str:
+    """A new alert (or, with `alert_id`, that alert changed); returns its id. Without a price
+    (`level` None) it needs a condition other than the time."""
     ticker = ticker.strip().upper()
     if not TICKER.match(ticker):
         raise ValueError(f"not a ticker: {ticker!r}")
     if direction not in DIRECTIONS:
         raise ValueError(f"direction must be one of {DIRECTIONS}")
-    if not level > 0:
+    if repeat not in REPEATS:
+        raise ValueError(f"repeat must be one of {REPEATS}")
+    conditions = alert_conditions.clean(conditions)
+    if level is not None and not 0 < level < math.inf:
         raise ValueError("the price must be above 0")
+    if level is None and all(c["kind"] == "time" for c in conditions):
+        raise ValueError("give a price or a condition")
     stamp = unique_stamp()
-    alert_id = f"{stamp:%Y%m%dT%H%M%S%f}"
+    alert_id = alert_id or f"{stamp:%Y%m%dT%H%M%S%f}"
     row = {
         "alert_id": alert_id,
         "ticker": ticker,
-        "level": float(level),
+        "level": math.nan if level is None else float(level),
         "direction": direction,
         "note": note.strip(),
         "action": "add",
         "saved_ts": stamp,
+        "conditions": alert_conditions.dump(conditions),
+        "repeat": repeat,
+        "until": until.isoformat() if until else "",
     }
     _write(data_dir, [row])
     return alert_id
@@ -93,14 +126,32 @@ def events(data_dir: Path) -> pd.DataFrame:
     return pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
 
 
-def current(data_dir: Path) -> pd.DataFrame:
-    """Your alerts that are still on: added, not removed or fired."""
+def current(data_dir: Path, today: dt.date | None = None) -> pd.DataFrame:
+    """Your alerts that are still on: added, not removed or fired, and (with `today`) not past
+    their last day."""
     ev = events(data_dir)
     if ev.empty:
-        return pd.DataFrame(columns=COLUMNS[:5])
+        return pd.DataFrame(columns=SHOWN)
     ended = set(ev.loc[ev["action"] != "add", "alert_id"])
-    live = ev[(ev["action"] == "add") & ~ev["alert_id"].isin(ended)]
-    return live[COLUMNS[:5]].sort_values("ticker").reset_index(drop=True)
+    live = ev[(ev["action"] == "add") & ~ev["alert_id"].isin(ended)].reindex(columns=COLUMNS)
+    live = live.sort_values("saved_ts", kind="stable").drop_duplicates("alert_id", keep="last")
+    live = live.assign(
+        level=pd.to_numeric(live["level"]),
+        conditions=live["conditions"].fillna(""),
+        repeat=live["repeat"].fillna("once"),
+        until=live["until"].fillna(""),
+    )
+    if today is not None:
+        live = live[(live["until"] == "") | (live["until"] >= today.isoformat())]
+    return live[SHOWN].sort_values("ticker", kind="stable").reset_index(drop=True)
+
+
+def text(row: dict) -> str:
+    """When an alert fires, in words: `above 12.50 · RVOL ≥ 2`."""
+    level = row.get("level")
+    parts = [] if level is None or pd.isna(level) else [f"{row['direction']} {level:.2f}"]
+    parts += [alert_conditions.text(c) for c in alert_conditions.load(row.get("conditions"))]
+    return " · ".join(parts)
 
 
 # ---------------------------------------------------------------- what fired today
@@ -216,30 +267,37 @@ def add_items(positions: pd.DataFrame, session: dt.date, sessions: list[dt.date]
     return pd.DataFrame(out, columns=ITEM_COLUMNS)
 
 
-def own_items(mine: pd.DataFrame) -> pd.DataFrame:
-    out = [
-        {
-            "key": f"mine:{r['alert_id']}",
-            "kind": "mine",
-            "ticker": r["ticker"],
-            "level": float(r["level"]),
-            "direction": r["direction"],
-            "note": r.get("note") or "",
-            "plan_stop": None,
-        }
-        for r in mine.to_dict("records")
-    ]
+def own_items(mine: pd.DataFrame, session: dt.date | None = None) -> pd.DataFrame:
+    """Your alerts; one that repeats has the session in its key, so it fires once each day."""
+    out = []
+    for r in mine.to_dict("records"):
+        daily = r.get("repeat") == "daily" and session is not None
+        out.append(
+            {
+                "key": f"mine:{r['alert_id']}" + (f":{session}" if daily else ""),
+                "kind": "mine",
+                "ticker": r["ticker"],
+                "level": float(r["level"]),
+                "direction": r["direction"],
+                "note": r.get("note") or "",
+                "plan_stop": None,
+                "conditions": r.get("conditions") or "",
+                "repeat": r.get("repeat") or "once",
+            }
+        )
     return pd.DataFrame(out, columns=ITEM_COLUMNS)
 
 
 def hits(items: pd.DataFrame, prices: dict[str, float], done: set[str]) -> pd.DataFrame:
-    """The items whose price crossed their level and haven't fired yet, with the price."""
+    """The items whose price crossed their level and haven't fired yet, with the price. One of
+    yours without a level passes with any price: its conditions decide."""
     if items.empty:
         return items.assign(price=pd.Series(dtype=float))
     price = items["ticker"].map(prices)
     above = (items["direction"] == "above") & (price >= items["level"])
     below = (items["direction"] == "below") & (price <= items["level"])
-    out = items[(above | below) & ~items["key"].isin(done)]
+    free = (items["kind"] == "mine") & items["level"].isna() & price.notna()
+    out = items[(above | below | free) & ~items["key"].isin(done)]
     return out.assign(price=price[out.index])
 
 
@@ -263,7 +321,9 @@ def message(hit: dict, when: str) -> tuple[str, str]:
         title = f"🛑 {t} at your stop {level:.2f}"
         body = f"Now {price:.2f} · {when}"
     else:
+        seen = list(hit.get("seen") or [])
         word = "over" if hit["direction"] == "above" else "under"
-        title = f"🔔 {t} {word} {level:.2f}"
-        body = f"Now {price:.2f} · {when}" + (f"\n{hit['note']}" if hit.get("note") else "")
+        what = seen.pop(0) if pd.isna(level) and seen else f"{word} {level:.2f}"
+        title = f"🔔 {t} {what}"
+        body = "\n".join([f"Now {price:.2f} · {when}", *seen, *filter(None, [hit.get("note")])])
     return title, body

@@ -2,7 +2,7 @@
 // Chart (one stock with its list beside it), Screener, Market, Journal, Practice and Lab; every one of the
 // twelve earlier pages lives in one of them. The top bar has the places, the market in one word,
 // search (Ctrl+K, "/", or just type a ticker), settings and a status dot; on a phone the places
-// move to a bottom tab bar (Lists, Alerts, Today, Chart, Screener, More). Pull latest and Save & push
+// move to a bottom tab bar (Lists, Today, Chart, Screener, More). Pull latest and Save & push
 // run by themselves (useSync), with the buttons kept in Settings.
 import { useEffect, useState } from "react";
 import { Journal } from "./pages/Journal";
@@ -17,7 +17,7 @@ import { Practice } from "./places/Practice";
 import { Screener } from "./places/Screener";
 import { Watchlists } from "./places/Watchlists";
 import { Today } from "./places/Today";
-import { hrefFor, parseHash, PLACES, type Place, type Route, showsAlerts, TABS } from "./routes";
+import { hrefFor, parseHash, PLACES, type Place, type Route, TABS } from "./routes";
 import { CommandPalette } from "./shell/CommandPalette";
 import { MobileNav } from "./shell/MobileNav";
 import { TopBar, useRunsLine } from "./shell/TopBar";
@@ -123,7 +123,7 @@ export function App() {
         <PlaceView route={route} />
       </main>
       {!["chart", "screener", "watchlists"].includes(route.place) && <Footer />}
-      <MobileNav place={route.place} alerts={showsAlerts(route)} />
+      <MobileNav place={route.place} />
       {palette !== null && (
         <CommandPalette
           initial={palette}

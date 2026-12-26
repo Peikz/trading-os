@@ -140,6 +140,27 @@ def test_price_alerts_add_list_remove(data, client):
     assert client.delete("/api/alerts/nope").status_code == 404
 
 
+def test_an_alert_with_conditions_is_set_and_changed(client):
+    body = {"ticker": A, "level": None, "repeat": "daily", "until": "2099-01-02",
+            "conditions": [{"kind": "rvol", "side": "above", "value": 2}]}  # fmt: skip
+    out = client.post("/api/alerts", json=body).json()
+    [alert] = out["alerts"]
+    assert alert["level"] is None and alert["text"] == "RVOL ≥ 2" and alert["until"] == "2099-01-02"
+    assert alert["conditions"] == body["conditions"] and out["alert_id"] == alert["alert_id"]
+    assert {"kind", "name", "sides", "default", "unit", "choices", "hint"} == set(
+        out["conditions"][0]
+    )
+    url = f"/api/alerts/{alert['alert_id']}"
+    out = client.put(url, json=body | {"level": 12.5}).json()
+    assert [x["text"] for x in out["alerts"]] == ["above 12.50 · RVOL ≥ 2"]
+    assert out["message"] == f"Alert changed: {A} above 12.50 · RVOL ≥ 2."
+    assert client.post("/api/alerts", json={"ticker": A}).status_code == 400
+    bad = [{"kind": "ma", "side": "above", "value": 21}]
+    assert "10, 20, 50, 200" in client.put(url, json=body | {"conditions": bad}).json()["detail"]
+    client.delete(url)
+    assert client.put(url, json=body).status_code == 404
+
+
 def test_the_grading_form_saves_grade_notes_and_screenshots(client):
     shot = {"name": "a.png", "data": base64.b64encode(b"\x89PNG fake").decode()}
     body = {"grade": "A", "notes": "clean", "tags": "x", "screenshots": [shot]}

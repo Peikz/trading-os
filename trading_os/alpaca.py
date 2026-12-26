@@ -113,12 +113,14 @@ class AlpacaClient:
         max_pages: int = 1000,
         adjustment: str = "all",
         asof: str | None = None,
+        feed: str | None = None,
     ) -> pd.DataFrame:
         """Bars for several symbols (all pages): ticker, ts (UTC), open, high, low, close,
         volume, trades, vwap. Split- and dividend-adjusted unless `adjustment` asks for another
         of Alpaca's values: "raw" (as traded that day), "split" or "dividend". `asof`
         (YYYY-MM-DD) says on which day the symbols name their companies: Alpaca then follows
-        that company, not today's holder of the ticker. "-" reads by ticker only."""
+        that company, not today's holder of the ticker. "-" reads by ticker only. `feed` ("sip"
+        or "iex") asks for that one and no other: a refusal is an error, not a fall back."""
         symbols = list(symbols)
         params = {
             "symbols": ",".join(symbols),
@@ -127,7 +129,7 @@ class AlpacaClient:
             "end": end.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "limit": 10_000,
             "adjustment": adjustment,
-            "feed": self.feed,
+            "feed": feed or self.feed,
         }
         if asof is not None:
             params["asof"] = asof
@@ -137,7 +139,7 @@ class AlpacaClient:
                 body = self._get(DATA_URL, params)
             except requests.HTTPError as exc:
                 code = exc.response.status_code if exc.response is not None else None
-                if code in (403, 422) and self.feed == "sip":
+                if code in (403, 422) and feed is None and self.feed == "sip":
                     # The plan refused SIP (also happens when the window reaches the last 15
                     # minutes). IEX has a sliver of the volume: say so, never silently.
                     status("Alpaca: SIP refused, falling back to IEX (partial volume)")
@@ -146,7 +148,7 @@ class AlpacaClient:
                 if code == 400 and len(symbols) > 1 and "page_token" not in params:
                     # One unknown symbol rejects the batch: split it to find the rest.
                     half = len(symbols) // 2
-                    rest = (timeframe, start, end, max_pages, adjustment, asof)
+                    rest = (timeframe, start, end, max_pages, adjustment, asof, feed)
                     return pd.concat(
                         [self.bars(symbols[:half], *rest), self.bars(symbols[half:], *rest)],
                         ignore_index=True,

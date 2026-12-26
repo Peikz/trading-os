@@ -23,8 +23,8 @@ export const PLACES: { id: Place; label: string; icon: string; question: string;
 /** The places in the top bar; Practice and Lab are in its More menu. */
 export const MAIN_PLACES: Place[] = ["chart", "today", "watchlists", "screener", "market", "journal"];
 
-/** The places on the phone's bottom bar (the lists first, and Alerts beside them: Emil, 25 Dec
- * 2026); the rest are in More. */
+/** The places on the phone's bottom bar (the lists first, with the alerts on top of them:
+ * Emil, 25 Dec 2026); the rest are in More. */
 export const PHONE_TABS: Place[] = ["watchlists", "today", "chart", "screener"];
 
 export const TABS: Record<Place, readonly (readonly [string, string])[]> = {
