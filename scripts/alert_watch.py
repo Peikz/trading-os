@@ -2,7 +2,9 @@
 last close's BO-Watch and MA-surf pivots, your open positions' stops and your own dashboard
 alerts with their conditions (RVOL, change, a moving average ...: `trading_os/alert_conditions.py`);
 one push per event, to ntfy and Telegram (`trading_os/alerts.py`). The +2R add on open
-EP/EP9M/Luk positions is switched off (`alerts.ADD_ALERT`). Runs on the PC for now, later on the
+EP/EP9M/Luk positions is switched off (`alerts.ADD_ALERT`). The Nasdaq rule of paper test H10
+sends its entries and exits too, marked PAPER (`trading_os/nasdaq_paper.py`; Emil, 27 Dec 2026).
+Runs on the PC for now, later on the
 server: `scripts\\start_alerts.ps1`. Facts only; nothing places orders.
 
 uv run python scripts/alert_watch.py --data-dir ../trading-os-data          # runs until stopped
@@ -28,7 +30,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from trading_os import alert_conditions, alerts, clock, dashboard, notify
+from trading_os import alert_conditions, alerts, clock, dashboard, nasdaq_paper, notify
 from trading_os.alpaca import AlpacaClient
 from trading_os.config import load_config
 from trading_os.logsafe import status
@@ -187,6 +189,7 @@ def main(argv: list[str] | None = None) -> int:
 
     until = dt.time.fromisoformat(args.until) if args.until else None
     history: dict = {}  # the daily bars behind the conditions, once a session
+    nasdaq: dict = {}  # the paper rule's widths and the last half hour it looked at
     items, built = pd.DataFrame(), None  # None: build the list on the first pass
     while True:
         now = clock.ny_time(cfg.schedule, dt.datetime.now(dt.UTC))
@@ -212,6 +215,16 @@ def main(argv: list[str] | None = None) -> int:
                     status(f"Alerts {now:%H:%M} NY: {n} sent")
             except Exception as exc:  # noqa: BLE001 - one missed minute; try the next one
                 status(f"Alerts {now:%H:%M} NY: check FAILED ({type(exc).__name__})")
+            if nasdaq_paper.ALERT and trading:  # after the stocks: it never holds them up
+                try:
+                    moment = dt.datetime.now(dt.UTC)
+                    n = nasdaq_paper.check(
+                        args.data_dir, cfg.schedule, client, session, moment, push, nasdaq
+                    )
+                    if n:
+                        status(f"Alerts {now:%H:%M} NY: {n} paper sent")
+                except Exception as exc:  # noqa: BLE001 - try again the next minute
+                    status(f"Alerts {now:%H:%M} NY: paper rule FAILED ({type(exc).__name__})")
         if args.once:
             return 0
         time.sleep(args.interval if live else 60)
