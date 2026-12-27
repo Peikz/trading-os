@@ -6,8 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_api import data as base_data  # noqa: F401
-from tests.test_api_pages import A, client, data  # noqa: F401
 from trading_os import alerts
 from trading_os.config import load_config
 
@@ -15,6 +13,7 @@ CFG = load_config()
 S = CFG.schedule
 FRI, MON, TUE = dt.date(2026, 6, 5), dt.date(2026, 6, 8), dt.date(2026, 6, 9)
 ID = "00000000aa"
+A = "WZQW"  # built from letters: no real symbol
 
 
 def line(p0, p1, log=False):
@@ -82,19 +81,3 @@ def test_the_alert_goes_with_its_drawing(tmp_path):
     alerts.follow(tmp_path, ID, None, S, MON)
     assert one not in set(alerts.current(tmp_path)["alert_id"])
     assert len(alerts.current(tmp_path)) == 1
-
-
-def test_the_api_sets_it_on_a_drawing_and_ends_it_with_the_drawing(data, client):  # noqa: F811
-    at = f"/api/chart/{A}"
-    points = [{"time": "2026-06-04", "price": 10}, {"time": "2026-06-05", "price": 10.01}]
-    body = {"tool": "line", "points": points, "last": 5}
-    assert client.put(f"{at}/drawings/{ID}", json=body).json()["alerts"] == 0
-    flat = {"id": ID, "points": [[p["time"], p["price"]] for p in points]}
-    out = client.post("/api/alerts", json={"ticker": A, "line": flat}).json()
-    [a] = out["alerts"]
-    assert a["line"]["id"] == ID and a["level"] > 10.01 and "your line, now" in a["text"]
-    body["points"][1]["price"] = 10.02
-    assert client.put(f"{at}/drawings/{ID}", json=body).json()["alerts"] == 1
-    assert client.get("/api/alerts").json()["alerts"][0]["level"] > a["level"]
-    assert client.delete(f"{at}/marks/{ID}").json()["alerts"] == 1
-    assert client.get("/api/alerts").json()["alerts"] == []

@@ -1,14 +1,8 @@
 """Hand-computed examples of a trade's size and its risk on margin."""
 
-import datetime as dt
-
 import pytest
-from fastapi.testclient import TestClient
 
-from api.main import create_app
-from tests.test_api import data as base_data  # noqa: F401
-from tests.test_api_pages import A, account, client, data  # noqa: F401
-from trading_os import plans, trade_size
+from trading_os import trade_size
 
 ACCOUNT = (10_000, 1.0, 100.0)  # $10,000, 1 % a trade, at most the whole account in one stock
 
@@ -72,20 +66,3 @@ def test_the_order_kind_follows_the_price_and_the_line_reads_as_typed():
     assert trade_size.order_kind("long", 50, None) == "limit"
     line = trade_size.order_text("XX", "short", 10, "stop", 50, 0.5)
     assert line == "XX: Sell short 10 · Stop 50.00 · Day · stop loss 0.5000 GTC"
-
-
-def test_the_routes_size_the_trade_and_save_the_plan(account, client):  # noqa: F811
-    body = {"ticker": A, "direction": "long", "entry": 50, "stop": 49, "last": 48, "target": 52}
-    out = client.post("/api/trade/size", json=body).json()
-    assert out["usual_risk_pct"] == 0.5 and out["kind"] == "stop"
-    assert out["shares"] <= 500 and f"{A}: Buy {out['shares']} · Stop 50.00" in out["order"]
-    assert plans.load(account).empty  # looking saves nothing
-    saved = client.post("/api/trade/plan", json=body | {"shares": 120}).json()
-    row = plans.load(account).iloc[0]
-    assert row["plan_id"] == saved["plan_id"] and row["shares"] == 120
-    assert row["note"].startswith("chart: Stop, target 52.00")
-    assert row["session_date"] >= dt.date.today() - dt.timedelta(days=1)
-    assert client.post("/api/trade/size", json=body | {"stop": 51}).status_code == 400
-    (account / "settings" / "account.yaml").unlink()
-    none = TestClient(create_app(account)).post("/api/trade/size", json=body)
-    assert none.status_code == 400 and "account.yaml" in none.json()["detail"]

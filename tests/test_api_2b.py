@@ -15,8 +15,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 from api.main import create_app  # noqa: E402
 from tests.test_api import SESSION, A, B, C  # noqa: E402
 from tests.test_api import data as base_data  # noqa: E402, F401
-from tests.test_api_pages import data  # noqa: E402, F401
-from trading_os import chart_marks, health, remote_data, stock_notes, timer  # noqa: E402
+from tests.test_api_pages import account, data  # noqa: E402, F401
+from trading_os import chart_marks, health, plans, remote_data, stock_notes, timer  # noqa: E402
 from trading_os.config import DEFAULT_PATH  # noqa: E402
 
 DAYS = pd.bdate_range("2026-06-01", periods=80)
@@ -453,3 +453,36 @@ def test_drawings_are_saved_changed_and_deleted(data, client):  # noqa: F811
     assert client.put(f"{at}/00000000aa", json={**body, "points": []}).status_code == 400
     assert client.delete(f"/api/chart/{A}/marks/00000000aa").status_code == 200
     assert client.get(at).json() == []
+
+
+def test_the_routes_size_the_trade_and_save_the_plan(account, client):  # noqa: F811
+    body = {"ticker": A, "direction": "long", "entry": 50, "stop": 49, "last": 48, "target": 52}
+    out = client.post("/api/trade/size", json=body).json()
+    assert out["usual_risk_pct"] == 0.5 and out["kind"] == "stop"
+    assert out["shares"] <= 500 and f"{A}: Buy {out['shares']} · Stop 50.00" in out["order"]
+    assert plans.load(account).empty  # looking saves nothing
+    saved = client.post("/api/trade/plan", json=body | {"shares": 120}).json()
+    row = plans.load(account).iloc[0]
+    assert row["plan_id"] == saved["plan_id"] and row["shares"] == 120
+    assert row["note"].startswith("chart: Stop, target 52.00")
+    assert row["session_date"] >= dt.date.today() - dt.timedelta(days=1)
+    assert client.post("/api/trade/size", json=body | {"stop": 51}).status_code == 400
+    (account / "settings" / "account.yaml").unlink()
+    none = TestClient(create_app(account)).post("/api/trade/size", json=body)
+    assert none.status_code == 400 and "account.yaml" in none.json()["detail"]
+
+
+def test_the_api_sets_it_on_a_drawing_and_ends_it_with_the_drawing(data, client):  # noqa: F811
+    at = f"/api/chart/{A}"
+    points = [{"time": "2026-06-04", "price": 10}, {"time": "2026-06-05", "price": 10.01}]
+    body = {"tool": "line", "points": points, "last": 5}
+    assert client.put(f"{at}/drawings/00000000aa", json=body).json()["alerts"] == 0
+    flat = {"id": "00000000aa", "points": [[p["time"], p["price"]] for p in points]}
+    out = client.post("/api/alerts", json={"ticker": A, "line": flat}).json()
+    [a] = out["alerts"]
+    assert a["line"]["id"] == "00000000aa" and a["level"] > 10.01 and "your line, now" in a["text"]
+    body["points"][1]["price"] = 10.02
+    assert client.put(f"{at}/drawings/00000000aa", json=body).json()["alerts"] == 1
+    assert client.get("/api/alerts").json()["alerts"][0]["level"] > a["level"]
+    assert client.delete(f"{at}/marks/00000000aa").json()["alerts"] == 1
+    assert client.get("/api/alerts").json()["alerts"] == []
