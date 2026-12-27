@@ -15,7 +15,7 @@ import { type Drawing, MINUTES, visibleOn } from "../drawings/model";
 import { useDrawings } from "../drawings/useDrawings";
 import { useChartData, useQuotes } from "../live/useLive";
 import { dropParam, setActive, syncFromRoute, useActive } from "../shell/active";
-import { CHART_FORMULA_KEY, CHART_LOG_KEY, CHART_PANES_KEY, CHART_SECOND_KEY, CHART_SHOW_KEY, CHART_SIDES_KEY, DRAW_MAGNET_KEY, readChartShow, readPref, useArrowKeys, usePref, writePref } from "../shell/prefs";
+import { CHART_FORMULA_KEY, CHART_LOG_KEY, CHART_PANES_KEY, CHART_SECOND_KEY, CHART_SHOW_KEY, CHART_SIDES_KEY, DRAW_MAGNET_KEY, MAX_PANES, type MoreCharts, readChartShow, readPref, useArrowKeys, usePref, writePref } from "../shell/prefs";
 import { nameOf, useNames } from "../shell/symbols";
 import { ALL, chartListOf, useRunPick, useTodayRuns } from "../shell/todayRun";
 import { PHONE, typing, useMedia } from "../ui/kit";
@@ -24,8 +24,9 @@ import { CommentBox, type OpenComment, useComments } from "./chart/Comments";
 import { type SortKey, sortRows, useChartList, useChartLists, useListView } from "./chart/lists";
 import { useEarnings } from "./chart/earnings";
 import { ReplayBar, useReplay } from "./chart/Replay";
-import { type Frame, SecondChart } from "./chart/SecondChart";
-import { PhoneHeader, quote, SymbolBar, ToolRail, ToolsRow } from "./chart/SymbolBar";
+import { DayNews, useGapDays } from "./chart/News";
+import { SecondChart } from "./chart/SecondChart";
+import { PhoneHeader, quote, SymbolBar, ToolRail, ToolsRow, withPane } from "./chart/SymbolBar";
 import { lookOf, type Setup, useSetups, withSetup } from "./chart/setups";
 import { TradeBox } from "./chart/TradeBox";
 import { TradingViewChart, tvSymbol } from "./chart/TradingViewChart";
@@ -176,7 +177,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   const [q, setQ] = useState<ChartQuery>(() => ({ ...FIRST_QUERY, ...readChartShow(), formula: readPref(CHART_FORMULA_KEY, ""), panes: readPref<string[]>(CHART_PANES_KEY, []) }));
   useEffect(() => writePref(CHART_PANES_KEY, q.panes ?? []), [q.panes]);
   useEffect(() => writePref(CHART_FORMULA_KEY, q.formula ?? ""), [q.formula]);
-  useEffect(() => writePref(CHART_SHOW_KEY, { hits: q.hits, fills: q.fills, levels: q.levels, comments: q.comments !== false, earnings: q.earnings !== false }), [q.hits, q.fills, q.levels, q.comments, q.earnings]);
+  useEffect(() => writePref(CHART_SHOW_KEY, { hits: q.hits, fills: q.fills, levels: q.levels, comments: q.comments !== false, earnings: q.earnings !== false, news: q.news !== false, profile: q.profile === true }), [q.hits, q.fills, q.levels, q.comments, q.earnings, q.news, q.profile]);
   const [version, setVersion] = useState(0);
   const [past, setPast] = useState<string | null>(null); // the replay's day: what is later stays hidden
   const [review, setReview] = useState(false); // the replay of a trade from the journal: with its buys and sells
@@ -194,7 +195,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   const [flash, setFlash] = useState<string | null>(null);
   const [sides, setSides] = usePref(CHART_SIDES_KEY, { list: true, stock: true });
   const { list: sideOpen, stock: bottomOpen } = sides;
-  const [second, setSecond] = usePref<{ on: boolean; frame: Frame }>(CHART_SECOND_KEY, { on: false, frame: "Weekly" });
+  const [second, setSecond] = usePref<MoreCharts>(CHART_SECOND_KEY, { on: false, frame: "Weekly" });
   // "." gives the chart the whole width and brings the panels back
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -240,6 +241,18 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   const fail = (e: Error) => setFlash(`Error: ${e.message}`);
   const fresh = data !== null && data.ticker === symbol;
+  // The industry's bars are fetched once a morning: look again until they are here
+  const waits = useRef(0);
+  useEffect(() => {
+    if (!data?.panes?.some((p) => p.waiting)) waits.current = 0;
+    else if (waits.current < 8) {
+      const again = setTimeout(() => {
+        waits.current += 1;
+        reload();
+      }, 15000);
+      return () => clearTimeout(again);
+    }
+  }, [data, reload]);
   const toolsOn = (q.timeframe === "Daily" || minutes) && fresh && data.timeframe === q.timeframe && !tv;
   const now = inReplay ? undefined : live?.quotes[symbol];
   const last = quote(row, data, symbol, now).last;
@@ -320,6 +333,29 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
 
   const earnings = useEarnings(symbol, q.period, q.earnings !== false && !minutes && !tv, fresh ? data.candles : undefined, past);
 
+  const gaps = useGapDays(fresh ? data.candles : undefined, q.news !== false && q.timeframe === "Daily" && data?.timeframe === "Daily" && !!data.live?.keys && !tv);
+  const picture = useRef<((title: string) => Promise<string>) | null>(null);
+  const [shooting, setShooting] = useState(false);
+  const savePicture = async () => {
+    if (!picture.current || !data) return;
+    setShooting(true);
+    const day = past ?? new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD
+    const what = `${symbol} · ${q.timeframe}${past ? ` · replay at ${past}` : ` · ${day}`}`;
+    try {
+      const png = await picture.current(what);
+      const { url } = await api.noteImage(symbol, `${symbol}-chart.png`, png);
+      await api.addChartNote(symbol, `Chart ${what}\n![chart](${url})`, day);
+      setFlash("Picture saved in your notes on this stock");
+      reloadNotes();
+      setNotesVersion((v) => v + 1);
+    } catch (e) {
+      setFlash(`Error: the picture isn't saved: ${(e as Error).message}`);
+    }
+    setShooting(false);
+  };
+  const four = second.on && !!second.four;
+  const [third, fourth] = second.frames ?? ["Monthly", "5m"];
+
   // The same keys as on Today: W the bars, F watch, N a comment on the last bar; T a trade
   const press = useRef<(key: string) => boolean>(() => false);
   press.current = (key) => {
@@ -381,8 +417,11 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
     onSide: () => setSides({ list: !sideOpen, stock: bottomOpen }),
     stockOpen: wide && !inReplay ? bottomOpen : null,
     onStock: () => setSides({ list: sideOpen, stock: !bottomOpen }),
-    second: second.on,
-    onSecond: () => setSecond({ ...second, on: !second.on }),
+    second: second.on && !four,
+    onSecond: () => setSecond({ ...second, on: four || !second.on, four: false }),
+    four,
+    onFour: () => setSecond({ ...second, on: !four, four: !four }),
+    onPicture: fresh && !tv && !shooting && data.candles.length > 0 ? savePicture : null,
     tv,
     replay: data?.replay === undefined || minutes ? null : replay.mode,
     onReplay,
@@ -445,6 +484,9 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
             magnet,
           }}
           earnings={earnings}
+          news={{ marks: gaps, body: (m) => <DayNews symbol={symbol} mark={m} until={past ?? undefined} /> }}
+          profile={q.profile}
+          picture={picture}
           onRemovePane={(id) => setQ((x) => ({ ...x, panes: (x.panes ?? []).filter((p) => p !== id) }))}
           comments={q.comments === false ? undefined : past ? comments.filter((c) => (dayOf(c.id) ?? c.time) <= past) : comments}
           onComment={
@@ -518,6 +560,13 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
         reload();
         drawings.reload();
       }}
+      onPick={pick}
+      groupLine={(q.panes ?? []).includes("grp")}
+      onGroupLine={() => {
+        const panes = withPane(q.panes ?? [], "grp");
+        if (panes === q.panes) setFlash(`There is room for ${MAX_PANES} under the price: remove one first`);
+        setQ((x) => ({ ...x, panes }));
+      }}
     />
   );
 
@@ -528,7 +577,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
         <PhoneHeader {...bar} />
         {chart}
         {replayBar}
-        <ToolsRow q={q} setQ={setQ} data={data} rail={rail} tv={tv} onTv={bar.onTv} replay={bar.replay} onReplay={onReplay} setups={mySetups} />
+        <ToolsRow q={q} setQ={setQ} data={data} rail={rail} tv={tv} onTv={bar.onTv} replay={bar.replay} onReplay={onReplay} setups={mySetups} onPicture={bar.onPicture} />
         {!inReplay && bottom}
         {!inReplay && <Sheet title={position}>
           <div className="sheet-picker">
@@ -569,9 +618,22 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
           </aside>
         )}
         <ToolRail {...rail} replay={tv ? null : bar.replay} onReplay={onReplay} tv={tv} onTv={!inReplay && (tv || !data?.live?.keys) ? bar.onTv : undefined} />
-        <div className="ws-charts">
+        <div className={`ws-charts${four ? " four" : ""}`}>
           {chart}
-          {second.on && <SecondChart symbol={symbol} q={asked} log={log} drawings={past ? lines : drawings.list} frame={second.frame} onFrame={(frame) => setSecond({ on: true, frame })} version={version} />}
+          {second.on && <SecondChart symbol={symbol} q={asked} log={log} drawings={past ? lines : drawings.list} frame={second.frame} onFrame={(frame) => setSecond({ ...second, frame })} version={version} />}
+          {four && [third, fourth].map((frame, i) => (
+            <SecondChart
+              key={i}
+              label={`Chart ${i + 3}`}
+              symbol={symbol}
+              q={asked}
+              log={log}
+              drawings={past ? lines : drawings.list}
+              frame={frame}
+              onFrame={(f) => setSecond({ ...second, frames: i ? [third, f] : [f, fourth] })}
+              version={version}
+            />
+          ))}
         </div>
         {wide && bottomOpen && !inReplay && bottom}
       </div>

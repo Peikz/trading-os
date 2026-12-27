@@ -122,7 +122,7 @@ const nbIndex = {
 
 describe("The Chart's Notes and Lines tabs", () => {
   const panel = (row?: ChartListRow, onSaved = () => {}) =>
-    render(<BottomPanel symbol={A} data={bars(A)} row={row} open onToggle={() => {}} onMessage={() => {}} onSaved={onSaved} />);
+    render(<BottomPanel symbol={A} data={bars(A)} row={row} open onToggle={() => {}} onMessage={() => {}} onSaved={onSaved} onPick={() => {}} groupLine={false} onGroupLine={() => {}} />);
 
   it("is one Notes tab: the stock's notes, its trades with R, grade and conviction, and the grading form", async () => {
     mockApi({

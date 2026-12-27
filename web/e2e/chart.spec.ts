@@ -88,8 +88,8 @@ test("the list panel: the picker, sorting, and Up / Down / J / K step through it
 test("the stock panel's tabs and collapsing the panels", async ({ page }) => {
   await open(page, `chart?s=${T}&list=hits`);
   const panel = page.getByRole("region", { name: "Stock panel" });
-  await expect(panel.getByRole("tab")).toHaveText(["Stock", "Notes", "Position", "Lines"]); // one Notes tab
-  for (const tab of ["Stock", "Notes", "Position", "Lines"]) {
+  await expect(panel.getByRole("tab")).toHaveText(["Stock", "Group", "News", "Notes", "Position", "Lines"]); // one Notes tab
+  for (const tab of ["Stock", "Group", "News", "Notes", "Position", "Lines"]) {
     await panel.getByRole("tab", { name: tab, exact: true }).click();
     await expect(panel.getByRole("tabpanel")).toBeVisible();
     await page.waitForLoadState("networkidle");

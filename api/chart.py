@@ -31,6 +31,7 @@ from trading_os import (
     chart_view,
     clock,
     daily_notes,
+    groups,
     live_chart,
     my_watchlists,
     stock_facts,
@@ -239,6 +240,7 @@ def register(app: FastAPI, ctx: Context) -> None:
                 frame = replay_frame("bars", other[0], period)
                 frame = chart_view.up_to(frame, until) if until else frame
             add_compare(body, other[0], frame, timeframe)
+        add_group(body, t, timeframe, until)
         return answer(
             t, period, timeframe, body, marks, choices["quick"], replay,
             state if with_live else idle_state(),
@@ -274,6 +276,32 @@ def register(app: FastAPI, ctx: Context) -> None:
         points = chart_view.compare_points(times, frame, timeframe)
         body["compare"] = {"ticker": ticker, "pts": points}
 
+    def snapshot() -> pd.DataFrame:
+        """The last close's universe."""
+        eod = next((r for r in ctx.runs() if r.slot == "eod" and r.universe.exists()), None)
+        return read(str(eod.universe)) if eod else pd.DataFrame(columns=["ticker"])
+
+    def add_group(body: dict, t: str, timeframe: str, until: dt.date | None) -> None:
+        """The industry under the price, on the bars shown."""
+        pane = next((p for p in body["panes"] if p["id"] == "grp"), None)
+        if pane is None:
+            return
+        try:
+            name, frame = groups.line(ctx.root(), snapshot(), t)
+        except groups.Waiting:
+            pane |= {"waiting": True, "error": "Fetching the industry's bars, half a minute…"}
+            return
+        if not name or frame.empty:
+            pane["error"] = "No group to show for this stock."
+            return
+        pane["name"] = name
+        if until:
+            frame = frame[frame["session_date"] <= until]
+        times = [c["time"] for c in body["candles"]]
+        points = chart_view.compare_points(times, frame, timeframe)
+        at = {p["time"]: round(p["value"], 2) for p in points}
+        pane["values"] = [at.get(x) for x in times]
+
     def study_minutes(t: str, day: dt.date | None) -> pd.DataFrame:
         """Without keys: the minute study's newest day of this stock, up to `day`."""
         days = chart_view.minute_days(chart_view.minute_index(ctx.root()), t)
@@ -308,6 +336,9 @@ def register(app: FastAPI, ctx: Context) -> None:
         )  # fmt: skip
         if other:
             add_compare(body, other, bars_of(other), timeframe)
+        for pane in body["panes"]:
+            if pane["id"] == "grp":
+                pane["error"] = "Only on day, week and month bars."
         if not live.on:
             return body, idle_state(chart_view.STUDY_DAY if len(data) else chart_view.NO_MINUTES)
         state = live_state()
@@ -385,9 +416,8 @@ def register(app: FastAPI, ctx: Context) -> None:
     def earnings(ticker: str, period: str = Query("2y", pattern="^(2y|10y)$")) -> list[dict]:
         """The stock's earnings days with what it did on them (`stock_facts.earnings`)."""
         t = _ticker(ticker)
-        eod = next((r for r in ctx.runs() if r.slot == "eod" and r.universe.exists()), None)
-        universe = read(str(eod.universe)) if eod else pd.DataFrame(columns=["ticker"])
-        return scalar(stock_facts.earnings(ctx.root(), t, replay_frame("eod", t, period), universe))
+        bars = replay_frame("eod", t, period)
+        return scalar(stock_facts.earnings(ctx.root(), t, bars, snapshot()))
 
     # --- the drawing tools: every drawing on the stock, saved under an id the chart makes
 
@@ -493,9 +523,21 @@ def register(app: FastAPI, ctx: Context) -> None:
 
     @app.get("/api/chart/{ticker}/facts")
     def chart_facts(ticker: str) -> dict:
-        eod = next((r for r in ctx.runs() if r.slot == "eod" and r.universe.exists()), None)
-        table = read(str(eod.universe)) if eod else pd.DataFrame(columns=["ticker"])
-        return stock_facts.facts(ctx.root(), table, _ticker(ticker))
+        return stock_facts.facts(ctx.root(), snapshot(), _ticker(ticker))
+
+    @app.get("/api/chart/{ticker}/group")
+    def chart_group(ticker: str) -> dict:
+        """The stock's industry and how it stands in it (`groups.table`)."""
+        return groups.table(snapshot(), _ticker(ticker))
+
+    @app.get("/api/chart/{ticker}/news")
+    def chart_news(ticker: str, day: dt.date | None = None, until: dt.date | None = None) -> dict:
+        """Headlines on the stock from Alpaca: the newest, or behind one day's move."""
+        t = _ticker(ticker)
+        if not live.on:
+            return {"on": False, "rows": []}
+        with alpaca_errors():
+            return {"on": True, "rows": live.news(ctx.cfg().schedule, t, day, until)}
 
     @app.get("/api/chart/{ticker}/quarters")
     def chart_quarters(ticker: str) -> dict:

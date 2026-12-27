@@ -245,7 +245,7 @@ describe("ChartWorkspace", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Position" }));
     expect(await screen.findByText(`No open position in ${A}.`)).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Journal" })).not.toBeInTheDocument(); // one Notes tab now
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Stock", "Notes", "Position", "Lines"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Stock", "Group", "News", "Notes", "Position", "Lines"]);
     fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
     expect(await screen.findByText(`No trades in ${A} yet.`)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open in Journal" })).toHaveAttribute("href", `#/journal/notes?p=stock%3A${A}`);

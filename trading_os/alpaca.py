@@ -31,6 +31,7 @@ from trading_os.logsafe import status
 
 DATA_URL = "https://data.alpaca.markets/v2/stocks/bars"
 LATEST_URL = "https://data.alpaca.markets/v2/stocks/trades/latest"
+NEWS_URL = "https://data.alpaca.markets/v1beta1/news"
 ASSETS_URL = "https://paper-api.alpaca.markets/v2/assets"
 # Probe symbols for the check: listed for decades, and a few delisted since 2023.
 LISTED = "AAPL"
@@ -103,6 +104,18 @@ class AlpacaClient:
                 if trade and trade.get("p"):
                     out[symbol] = float(trade["p"])
         return out
+
+    def news(self, symbol: str, start: dt.datetime, end: dt.datetime, limit: int = 50) -> list:
+        """Headlines naming the stock (Benzinga, with Alpaca's free plan), newest first."""
+        params = {
+            "symbols": symbol,
+            "start": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "end": end.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "limit": limit,
+            "sort": "desc",
+        }
+        body = self._get(NEWS_URL, params)
+        return body.get("news") or [] if isinstance(body, dict) else []
 
     def bars(
         self,

@@ -30,6 +30,7 @@ const PHONE_TOOLS = [TOOLS[0], ...TOOLS.filter(([id]) => id === "alert"), ...TOO
 /** What can be drawn under the price (ids as in trading_os/chart_view.py). */
 const PANES: [string, string][] = [
   ["rs", "RS vs QQQ"],
+  ["grp", "Industry"],
   ["rsi", "RSI 14"],
   ["macd", "MACD 12-26"],
   ["stoc", "Stochastic 14-3"],
@@ -75,6 +76,10 @@ export interface BarProps {
   onStock: () => void;
   second: boolean;
   onSecond: () => void;
+  four: boolean;
+  onFour: () => void;
+  /** Save the chart as a picture in your notes; null while there is no chart of ours. */
+  onPicture: (() => void) | null;
   /** TradingView's chart is shown in the place of ours. */
   tv: boolean;
   onTv: () => void;
@@ -164,7 +169,11 @@ function Indicators({ q, setQ, setups }: Pick<BarProps, "q" | "setQ" | "setups">
               </label>
             ))}
           </div>
-          <p className="muted hint">Up to {MAX_PANES}. Your own: write it under Formula.</p>
+          <label className="check" title="How many shares traded at each price over the bars in view">
+            <input type="checkbox" checked={q.profile === true} onChange={(e) => setQ((x) => ({ ...x, profile: e.target.checked }))} />
+            Volume at price
+          </label>
+          <p className="muted hint">Up to {MAX_PANES} under the price. Your own: write it under Formula.</p>
           <Setups {...setups} />
         </div>
       )}
@@ -217,6 +226,12 @@ function Lines({ data, q, setQ }: Pick<BarProps, "data" | "q" | "setQ">) {
             <label className="check">
               <input type="checkbox" checked={q.earnings !== false} onChange={(e) => setQ((x) => ({ ...x, earnings: e.target.checked }))} />
               Earnings days (E)
+            </label>
+          )}
+          {q.timeframe === "Daily" && data?.live?.keys && (
+            <label className="check">
+              <input type="checkbox" checked={q.news !== false} onChange={(e) => setQ((x) => ({ ...x, news: e.target.checked }))} />
+              News on gap days (N)
             </label>
           )}
           <Compare q={q} setQ={setQ} />
@@ -369,6 +384,14 @@ function ReplayButton({ replay, onReplay, rail = false }: Pick<BarProps, "replay
   );
 }
 
+function PictureButton({ onPicture }: Pick<BarProps, "onPicture">) {
+  return (
+    <button type="button" className="ghost icon-btn" aria-label="Save a picture of the chart" title="Save a picture of the chart in your notes on this stock" disabled={!onPicture} onClick={() => onPicture?.()}>
+      <Icon name="camera" />
+    </button>
+  );
+}
+
 /** The ticker itself: press it to search for another stock (the same search as "/"). */
 function TickerSearch({ symbol }: { symbol: string }) {
   return (
@@ -437,6 +460,10 @@ export function SymbolBar(p: BarProps) {
       <button className={`ghost icon-btn${p.second ? " on" : ""}`} aria-label="Second chart" title="A second chart beside this one" aria-pressed={p.second} onClick={p.onSecond}>
         <Icon name="split" />
       </button>
+      <button className={`ghost icon-btn${p.four ? " on" : ""}`} aria-label="Four charts" title="Four charts of this stock, each with its own bars" aria-pressed={p.four} onClick={p.onFour}>
+        <Icon name="grid" />
+      </button>
+      <PictureButton onPicture={p.onPicture} />
       {p.stockOpen !== null && (
         <button className="ghost icon-btn" aria-label={p.stockOpen ? "Hide the stock panel" : "Show the stock panel"} title="Stock panel" aria-expanded={p.stockOpen} onClick={p.onStock}>
           <Icon name="panel" />
@@ -531,7 +558,7 @@ export function ToolRail({ replay = null, onReplay, tv = false, onTv, tool, onTo
   );
 }
 
-export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv" | "replay" | "onReplay" | "setups"> & { rail: RailProps }) {
+export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv" | "replay" | "onReplay" | "setups" | "onPicture"> & { rail: RailProps }) {
   return (
     <div className="ws-tools-row">
       {p.rail.enabled && <ToolRail {...p.rail} phone />}
@@ -543,6 +570,7 @@ export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv"
           <Lines data={p.data} q={p.q} setQ={p.setQ} />
           <Formula data={p.data} q={p.q} setQ={p.setQ} />
           <ShowChips q={p.q} setQ={p.setQ} />
+          <PictureButton onPicture={p.onPicture} />
         </>
       )}
       {p.replay !== "on" && (p.tv || !p.data?.live?.keys) && <TvButton tv={p.tv} onTv={p.onTv} />}

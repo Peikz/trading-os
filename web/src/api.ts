@@ -558,6 +558,37 @@ export interface EarningsDay {
   filed: string | null;
 }
 
+/** The middle stock's moves in a group of stocks. */
+export interface GroupMoves {
+  stocks: number;
+  chg_pct: number | null;
+  ret_22: number | null;
+  ret_63: number | null;
+}
+
+/** A stock in its industry, at the last close. */
+export interface StockGroup {
+  ticker: string;
+  industry: string | null;
+  sector: string | null;
+  session: string | null;
+  rank: number | null;
+  rank_of: number | null;
+  place: number | null;
+  place_of: number | null;
+  industry_moves: GroupMoves | null;
+  sector_moves: GroupMoves | null;
+  rows: { ticker: string; place: number; rs_pct: number | null; chg_pct: number | null; ret_22: number | null; ret_63: number | null }[];
+}
+
+export interface Headline {
+  time: string; // New York
+  headline: string;
+  source: string;
+  url: string | null;
+  stocks: number; // how many stocks the article names
+}
+
 /** A position drawn on the Chart, asked for its size and risk. */
 export interface TradeAsk {
   ticker: string;
@@ -614,6 +645,8 @@ export interface ChartPane {
   values: (number | null)[];
   guides: number[];
   error: string | null;
+  /** Its bars are being fetched: ask again in a while. */
+  waiting?: boolean;
 }
 
 /** The stock panel's facts: in groups, a value we don't have is null. */
@@ -1100,6 +1133,9 @@ export interface ChartQuery {
   comments?: boolean;
   /** The E under each earnings day (drawn by the page too). */
   earnings?: boolean;
+  /** The N under each day that opened with a gap, and the volume at each price (drawn by the page). */
+  news?: boolean;
+  profile?: boolean;
   /** The replay: the chart as it was at this day's close. */
   until?: string;
   /** Another stock drawn over this one, both in %. */
@@ -1291,6 +1327,10 @@ export const api = {
   addChartNote: (ticker: string, text: string, day: string, price?: number) =>
     post<ChartNotes & { note_id: string }>(`/api/chart/${enc(ticker)}/notes`, price === undefined ? { text, day } : { text, day, price }),
   stockFacts: (ticker: string) => request<StockFacts>(`/api/chart/${enc(ticker)}/facts`),
+  stockGroup: (ticker: string) => request<StockGroup>(`/api/chart/${enc(ticker)}/group`),
+  /** The newest headlines, or the ones behind one day's move; `until`: a replay's day. */
+  news: (ticker: string, day?: string, until?: string) =>
+    request<{ on: boolean; rows: Headline[] }>(`/api/chart/${enc(ticker)}/news?${new URLSearchParams({ ...(day ? { day } : {}), ...(until ? { until } : {}) })}`),
   stockQuarters: (ticker: string) => request<StockQuarters>(`/api/chart/${enc(ticker)}/quarters`),
   editChartNote: (ticker: string, id: string, text: string, day: string) =>
     post<ChartNotes>(`/api/chart/${enc(ticker)}/notes/${enc(id)}`, { text, day }, "PUT"),

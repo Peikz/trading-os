@@ -271,3 +271,86 @@ def test_a_drawing_on_minute_bars_keeps_its_times(client, data):  # noqa: F811
     assert len(client.get(f"/api/chart/{A}").json()["trend"]) == 1
     body["points"][0]["time"] = "yesterday"
     assert client.put(path, json=body).status_code == 422
+
+
+# --- headlines
+
+
+def story(created, headline="Up", **more):
+    return {"created_at": created, "headline": headline, "source": "benzinga",
+            "url": "https://example.com/a", "symbols": [A], **more}  # fmt: skip
+
+
+def test_headlines_of_a_day_run_from_the_close_before_it():
+    clock, feed, live = feed_at(ny(11, 7))
+    feed.asked = []
+
+    def news(symbol, start, end):
+        feed.asked.append((symbol, start.astimezone(NEW_YORK), end.astimezone(NEW_YORK)))
+        return [story("2026-11-02T12:30:00Z", "Beats &amp; raises"), {"headline": "no time"},
+                story("2026-11-02T12:00:00Z", url="javascript:alert(1)")]  # fmt: skip
+
+    feed.news = news
+    rows = live.news(SCHEDULE, A, MONDAY, None)
+    assert feed.asked == [(A, ny(16, 0, dt.date(2026, 10, 30)), ny(11, 8))]  # over the weekend
+    assert (rows[0]["time"], rows[0]["headline"]) == ("2026-11-02T07:30", "Beats & raises")
+    assert rows[1]["url"] is None and len(rows) == 2
+    live.news(SCHEDULE, A, MONDAY, None)
+    assert len(feed.asked) == 1  # kept for a while
+    # A replay knows nothing after its day
+    live.news(SCHEDULE, A, None, dt.date(2026, 10, 28))
+    assert feed.asked[-1][2] == ny(16, 0, dt.date(2026, 10, 28))
+    live.news(SCHEDULE, A, dt.date(2026, 10, 30), dt.date(2026, 10, 28))
+    assert len(feed.asked) == 2  # a day after the replay's: nothing to ask
+
+
+def test_four_charts_ask_for_the_same_minutes_once():
+    clock, feed, live = feed_at(ny(11, 7))
+    for name in ("5m", "15m"):
+        live.minutes(SCHEDULE, A, live_chart.FRAMES[name])
+    assert [c[3] for c in feed.calls].count("iex") == 1
+    clock["tick"] += live_chart.QUOTES_TTL_S
+    live.minutes(SCHEDULE, A, live_chart.FRAMES["5m"])
+    assert [c[3] for c in feed.calls].count("iex") == 2
+
+
+def test_news_and_group_on_the_api(live_api):
+    api, feed, _ = live_api
+    feed.news = lambda *a: [story("2026-11-02T12:30:00Z")]
+    out = api.get(f"/api/chart/{A}/news").json()
+    assert out["on"] and out["rows"][0]["source"] == "benzinga"
+    group = api.get(f"/api/chart/{A}/group").json()
+    assert group["industry"] == "Software" and len(group["rows"]) == 2
+    pane = api.get(f"/api/chart/{A}?timeframe=5m&pane=grp").json()["panes"][0]
+    assert "day, week and month" in pane["error"]
+
+    def broken(*a):
+        raise requests.ConnectionError(f"https://example.invalid/?symbols={A}")
+
+    feed.news = broken
+    wrong = api.get(f"/api/chart/{B}/news")
+    assert wrong.status_code == 502 and A not in wrong.text and B not in wrong.text
+
+
+def test_the_industry_under_the_chart(live_api, monkeypatch):
+    from trading_os import groups
+
+    api, _, _ = live_api
+    days = [c["time"] for c in api.get(f"/api/chart/{A}").json()["candles"]]
+    line = pd.DataFrame({"session_date": [dt.date.fromisoformat(d) for d in days], "volume": 0.0})
+    for k in groups.PRICES:
+        line[k] = [100.0 + i for i in range(len(days))]
+    monkeypatch.setattr(groups, "line", lambda *a: ("Software", line))
+    pane = api.get(f"/api/chart/{A}?pane=grp").json()["panes"][0]
+    assert pane["name"] == "Software" and pane["values"][-1] == 100 + len(days) - 1
+    week = api.get(f"/api/chart/{A}?pane=grp&timeframe=Weekly").json()
+    assert len(week["panes"][0]["values"]) == len(week["candles"])
+    assert week["panes"][0]["values"][-1] == pane["values"][-1]
+    past = api.get(f"/api/chart/{A}?pane=grp&until={days[-3]}").json()["panes"][0]
+    assert past["values"][-1] == pane["values"][-3]
+
+    def wait(*a):
+        raise groups.Waiting
+
+    monkeypatch.setattr(groups, "line", wait)
+    assert api.get(f"/api/chart/{A}?pane=grp").json()["panes"][0]["waiting"]

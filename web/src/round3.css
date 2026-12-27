@@ -268,8 +268,9 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
 @container (max-width: 285px) { .wl .col-rvol { display: none; } }
 
 /* A small laptop: the list beside the chart already says the name's place in it */
-@media (min-width: 641px) and (max-width: 1390px) {
-  .ws-bar > .company, .ws-bar > .position { display: none; }
+@media (min-width: 641px) and (max-width: 1390px) { .ws-bar > .position { display: none; } }
+@media (min-width: 641px) and (max-width: 1500px) {
+  .ws-bar > .company { display: none; }
   .ws-bar .bar-controls { gap: 4px; margin-left: 0; }
   .ws-bar .bar-controls > .popover-wrap > button { padding: 0 6px; }
   .ws-bar .chip-toggle { padding: 0 5px; }
@@ -431,4 +432,32 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
   .trade-box .row:not(.trade-order) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .trade-box .row input[type="number"], .trade-box .row select { width: 100%; min-width: 0; }
   .trade-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Four charts, the group, news and the picture (27 Dec 2026) */
+.ws-charts.four { display: grid; grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
+.ws-charts.four > .ws-chart { min-width: 0; min-height: 0; }
+.ws-charts.four > .ws-chart:nth-child(n + 3) { border-top: 1px solid var(--border-2); }
+.ws-charts.four > .ws-chart:nth-child(3) { border-left: 0; }
+.ws-stock .ws-tabs { overflow-x: auto; scrollbar-width: none; gap: 0; padding-inline: 4px; }
+.ws-chart.second .ws-empty { padding-top: 56px; }
+.ws-bar > .icon-btn { flex: none; }
+.group-tab { display: grid; gap: var(--s1); justify-items: start; }
+.group-tab p { margin: 0; }
+.group-tab td { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.group-tab tr.on td { background: var(--accent-tint); }
+.headlines { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.headlines li { padding: 6px 0; border-bottom: 1px solid var(--grid); }
+.headlines li > .muted { display: block; font-size: 12px; }
+.news-card { pointer-events: auto; width: min(320px, 90%); max-width: none; max-height: 260px; overflow: auto; }
+.earnings:has(.earn-card) { z-index: 4; }
+.news-card > .icon-btn { float: right; width: 24px; min-height: 24px; }
+@media (max-width: 640px) { .news-card > .icon-btn { width: 44px; min-height: 44px; } }
+.ws-stock .ws-tabs button { flex: none; padding-inline: 5px; font-size: 13px; }
+/* Too narrow for the whole bar: the chips scroll sideways, the buttons at the end stay in view */
+@media (min-width: 641px) {
+  .ws-bar .bar-controls { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; }
+  .ws-bar .bar-controls > * { flex: none; }
+  .ws-bar .bar-controls > .show-chips { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .ws-bar .show-chips > * { flex: none; }
 }

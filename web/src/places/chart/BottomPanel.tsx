@@ -10,11 +10,15 @@ import { usd } from "../../format";
 import { TypeIn } from "../../pages/Chart";
 import { Icon } from "../../ui/Icon";
 import { Numbers } from "../today/PlanCard";
+import { GroupTab } from "./GroupTab";
+import { NewsTab } from "./News";
 import { NotesTab } from "./NotesTab";
 import { StockFacts } from "./StockFacts";
 
 const TABS = [
   ["stock", "Stock"],
+  ["group", "Group"],
+  ["news", "News"],
   ["notes", "Notes"],
   ["position", "Position"],
   ["lines", "Lines"],
@@ -32,6 +36,9 @@ export function BottomPanel({
   onToggle,
   onMessage,
   onSaved,
+  onPick,
+  groupLine,
+  onGroupLine,
 }: {
   symbol: string;
   data: ChartData | null;
@@ -46,6 +53,11 @@ export function BottomPanel({
   onToggle: () => void;
   onMessage: (t: string) => void;
   onSaved: () => void;
+  /** Another stock of the group. */
+  onPick: (t: string) => void;
+  /** The industry's line under the chart, and its switch. */
+  groupLine: boolean;
+  onGroupLine: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("stock");
   return (
@@ -83,6 +95,8 @@ export function BottomPanel({
               </div>
             </div>
           )}
+          {symbol && tab === "group" && <GroupTab symbol={symbol} onPick={onPick} line={groupLine} onLine={onGroupLine} />}
+          {symbol && tab === "news" && <NewsTab symbol={symbol} />}
           {symbol && tab === "notes" && <NotesTab key={notesVersion} symbol={symbol} row={row} />}
           {symbol && tab === "position" && <PositionTab symbol={symbol} />}
           {symbol && tab === "lines" && data && data.ticker === symbol && (

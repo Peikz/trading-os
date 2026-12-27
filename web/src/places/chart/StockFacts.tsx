@@ -17,7 +17,7 @@ export function factText(value: number | string | null, kind: string): string {
 }
 
 /** Load `get(symbol)` for the active stock; null while it loads. */
-function useStock<T>(symbol: string, get: (s: string) => Promise<T>) {
+export function useStock<T>(symbol: string, get: (s: string) => Promise<T>) {
   const [state, setState] = useState<{ symbol: string; value: T | null; error: string | null }>({ symbol: "", value: null, error: null });
   useEffect(() => {
     let live = true;
