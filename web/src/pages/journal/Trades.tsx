@@ -20,6 +20,9 @@ const num = (v: unknown): number | null => (typeof v === "number" ? v : null);
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 const dayOf = (v: unknown): string => text(v).slice(0, 10);
 
+/** The day before; the replay shows the last session up to it. */
+export const dayBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+
 export function Conviction({ value }: { value: unknown }) {
   const c = num(value);
   return c ? (
@@ -76,6 +79,11 @@ function TradeDetail({
         <span className="grow" />
         {text(trade.grade) && <GradeBadge grade={text(trade.grade)} />}
         <Conviction value={trade.conviction} />
+        {dayOf(trade.entry_date) && (
+          <a href={`${stockLink(ticker)}&replay=${dayBefore(dayOf(trade.entry_date))}`} title="The chart as it was the day before you got in, played forward with your buys and sells">
+            Replay this trade
+          </a>
+        )}
         <a href={stockLink(ticker)}>Full chart</a>
       </div>
       <TradeChart ticker={ticker} entry={dayOf(trade.entry_date)} exit={dayOf(trade.exit_date)} stop={num(trade.order_stop)} />

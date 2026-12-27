@@ -71,7 +71,7 @@ export function useAlerts(symbol: string, last: number | null, onMessage: (text:
   /** `{}` in a line's label is its price, which follows a drag. */
   const lines = (day: string | undefined): Drawing[] =>
     mine.flatMap((a) => {
-      if (a.level === null || !day || !menu?.conditions) return []; // an older program can't move them
+      if (a.line || a.level === null || !day || !menu?.conditions) return []; // an older program can't move them
       const rest = a.conditions?.length && a.text ? a.text.split(" · ").slice(1) : [];
       return [{ id: a.alert_id, tool: "alert" as const, points: [{ time: day, price: a.level }], colour: AMBER, extend: false, label: [`${a.direction} {}`, ...rest].join(" · ") }];
     });
@@ -82,6 +82,16 @@ export function useAlerts(symbol: string, last: number | null, onMessage: (text:
     menu,
     lines,
     find: (id: string) => mine.find((a) => a.alert_id === id) ?? null,
+    /** The alert on a sloping line, and a new one there; `log`: drawn on a log scale. */
+    onLine: (id: string) => mine.find((a) => a.line?.id === id) ?? null,
+    addOnLine: (d: Drawing, log: boolean) =>
+      void write(() =>
+        api.addAlert({ ticker: symbol, line: { id: d.id, points: d.points.map((p) => [p.time, p.price]), log }, last }),
+      ).catch(failed),
+    /** Ask again: a line was moved or deleted, and its alert went with it. */
+    reload: () => {
+      queue.current = queue.current.then(reload);
+    },
     at: (level: number) => save({ id: newId(), tool: "alert", points: [{ time: "", price: level }], colour: AMBER, extend: false, label: "" }),
     save,
     remove,

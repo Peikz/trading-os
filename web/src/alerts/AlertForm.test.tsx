@@ -34,7 +34,7 @@ describe("AlertForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add alert" }));
     await waitFor(() =>
       expect(sent).toHaveBeenCalledWith({
-        ticker: T, level: 12.5, direction: "above", note: "", repeat: "daily", until: "2026-12-31",
+        ticker: T, level: 12.5, direction: "above", note: "", repeat: "daily", until: "2026-12-31", line: null,
         conditions: [{ kind: "rvol", side: "above", value: 2.5 }, { kind: "ma", side: "below", value: 50 }],
       }),
     );

@@ -32,8 +32,16 @@ export interface ChartComment {
   text: string;
 }
 
+/** An E under the bar of an earnings day. */
+export interface Earned {
+  time: string;
+  day: string;
+  lines: string[];
+}
+
 interface Props {
   data: ChartData;
+  earnings?: Earned[];
   height?: number | "fill"; // "fill": the parent's whole height (the Chart workspace)
   tool: Tool;
   /** The stock's drawings and what to do with a change; left out, `data`'s trend lines show. */
@@ -126,7 +134,7 @@ export function dayOf(t: Time | undefined): string | null {
 
 export function DrawChart({
   data, height = 560, tool, drawing, markerText = true, label = "Chart",
-  comments = NONE, onComment, onOpenComment, box: open = null, onRemovePane, steady = false, log = false,
+  comments = NONE, onComment, onOpenComment, box: open = null, onRemovePane, steady = false, log = false, earnings = NONE,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -137,6 +145,8 @@ export function DrawChart({
   const redraw = useRef(() => {});
   const layer = useRef<HTMLDivElement>(null);
   const axis = useRef<HTMLDivElement>(null);
+  const reports = useRef<HTMLDivElement>(null);
+  const [report, setReport] = useState<string | null>(null); // the E that is open
   const panes = data.panes ?? [];
   const [under, setUnder] = useState<number | null>(null); // the bar under the crosshair
   const [since, setSince] = useState(0); // the first bar in view that both compared stocks have
@@ -149,6 +159,18 @@ export function DrawChart({
     if (!c || !series) return;
     redraw.current();
     if (axis.current) axis.current.style.width = `${c.priceScale("right").width()}px`;
+    for (const el of reports.current?.children ?? []) {
+      if (!(el instanceof HTMLElement)) continue;
+      const x = c.timeScale().timeToCoordinate(toTime(el.dataset.time ?? ""));
+      const { width, height: tall } = c.paneSize();
+      const out = x === null || x < 0 || x > width;
+      el.style.visibility = out ? "hidden" : "visible";
+      if (out) continue;
+      const w = el.offsetWidth;
+      const left = Math.max(0, Math.min(width - w, x - w / 2));
+      const foot = tall * (1 - panes.length * PANE) - 4;
+      el.style.transform = `translate(${left}px, ${foot - (el.classList.contains("earn-card") ? 26 : 0)}px) translateY(-100%)`;
+    }
     if (!layer.current) return;
     const { width, height: tall } = c.paneSize();
     const taken: { x: number; w: number; y: number }[] = [];
@@ -353,7 +375,8 @@ export function DrawChart({
     handle?.chart.priceScale("right").applyOptions({ mode: log ? LOG : NORMAL });
   }, [log, handle?.chart]);
 
-  useEffect(() => place.current(), [comments, open, data]);
+  useEffect(() => place.current(), [comments, open, data, earnings, report]);
+  useEffect(() => setReport(null), [data.ticker]);
 
   return (
     <div className={height === "fill" ? "draw-fill" : undefined}>
@@ -392,6 +415,31 @@ export function DrawChart({
           </div>
         );
       })}
+      {earnings.length > 0 && (
+        <div className="earnings" ref={reports}>
+          {earnings.map((e) => (
+            <button
+              key={e.day}
+              type="button"
+              className="earn"
+              data-time={e.time}
+              title={e.lines.join("\n")}
+              aria-label={e.lines.join(". ")}
+              aria-expanded={report === e.day}
+              onClick={() => setReport(report === e.day ? null : e.day)}
+            >
+              E
+            </button>
+          ))}
+          {earnings.filter((e) => e.day === report).map((e) => (
+            <div key="card" className="earn-card" data-time={e.time} role="status">
+              {e.lines.map((l) => (
+                <div key={l}>{l}</div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
       {(comments.length > 0 || open) && (
         <div className="comments" ref={layer}>
           {comments.map((m) => {

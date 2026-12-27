@@ -62,6 +62,11 @@ function routes() {
     "PUT /api/chart/": { mark_id: "m2" },
     "DELETE /api/chart/": { removed: "m2" },
     [`GET /api/chart/${A}/drawings`]: [],
+    [`GET /api/chart/${A}/earnings`]: [],
+    [`GET /api/chart/${B}/earnings`]: [],
+    [`GET /api/chart/${C}/earnings`]: [],
+    "GET /api/chart/WZQW/earnings": [],
+    "GET /api/chart/XZQX/earnings": [],
     [`GET /api/chart/${B}/drawings`]: [],
     [`GET /api/chart/${C}/drawings`]: [],
     "GET /api/watchlists/Flag%20green": { name: "Flag green", label: null, columns: [], rows: [], tv_list: "" },
@@ -206,7 +211,7 @@ describe("ChartWorkspace", () => {
     const before = charts();
     act(() => drawn.drawing!.onSave!(line));
     expect(drawn.drawing!.drawings).toEqual([line]); // shown at once
-    await waitFor(() => expect(calls.find((c) => c.url === at)?.body).toEqual(body));
+    await waitFor(() => expect(calls.find((c) => c.url === at)?.body).toEqual({ ...body, last: 10 }));
     act(() => drawn.drawing!.onDelete!(line));
     expect(drawn.drawing!.drawings).toEqual([]);
     fireEvent.keyDown(window, { key: "z", ctrlKey: true }); // the delete
@@ -403,5 +408,74 @@ describe("barOf", () => {
     expect(barOf(bars, "2026-06-15")).toBe("2026-06-15");
     expect(barOf(bars, "2026-06-20")).toBe("2026-06-15"); // a weekend after the last bar
     expect(barOf(bars, "2026-05-01")).toBeNull(); // before the first bar
+  });
+});
+
+describe("ChartWorkspace, the keys of Today, setups and a replayed trade", () => {
+  const open = async () => {
+    const calls = routes();
+    render(<ChartWorkspace params={new URLSearchParams({ s: A, list: "hits" })} />);
+    await screen.findByTestId("chart");
+    await waitFor(() => expect(drawn.drawing?.onSave).toBeDefined());
+    return calls;
+  };
+  const frame = (calls: { url: string }[]) => new URLSearchParams(calls.filter((c) => c.url.startsWith(`/api/chart/${A}?`)).pop()!.url.split("?")[1]).get("timeframe");
+
+  it("steps the bars with W, opens a comment with N, and takes the position tool with T", async () => {
+    const calls = await open();
+    fireEvent.keyDown(window, { key: "t" });
+    expect(screen.getByTestId("chart")).toHaveTextContent("position");
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(window, { key: "w" });
+    await waitFor(() => expect(frame(calls)).toBe("Weekly"));
+    fireEvent.keyDown(window, { key: "w", ctrlKey: true }); // the browser's own
+    fireEvent.keyDown(window, { key: "w" });
+    await waitFor(() => expect(frame(calls)).toBe("Monthly"));
+    fireEvent.keyDown(window, { key: "w" });
+    await waitFor(() => expect(frame(calls)).toBe("Daily"));
+  });
+
+  it("saves the look under a name and puts it back", async () => {
+    const calls = await open();
+    fireEvent.click(screen.getByRole("button", { name: "W" }));
+    await waitFor(() => expect(frame(calls)).toBe("Weekly"));
+    fireEvent.click(screen.getByRole("button", { name: /Indicators/ }));
+    fireEvent.change(screen.getByLabelText("Name of the setup"), { target: { value: "Swing" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save this chart" }));
+    fireEvent.click(screen.getByRole("button", { name: "D" }));
+    await waitFor(() => expect(frame(calls)).toBe("Daily"));
+    fireEvent.click(screen.getByRole("button", { name: "Swing" }));
+    await waitFor(() => expect(frame(calls)).toBe("Weekly"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove the setup Swing" }));
+    expect(screen.queryByRole("button", { name: "Swing" })).not.toBeInTheDocument();
+  });
+
+  it("puts an alert on a sloping line, and runs it on past its end", async () => {
+    const line = {
+      id: "00000000aa", tool: "line" as const, colour: "#4c8dff", extend: false, label: "",
+      points: [{ time: "2026-05-29", price: 1 }, { time: "2026-06-01", price: 2 }],
+    };
+    const a = { alert_id: "a1", ticker: A, level: 3, direction: "below", note: "", text: "below your line", conditions: [], repeat: "once", until: "", line: { id: line.id, points: [], log: false } };
+    const rest = { directions: ["above", "below"], fired: [], conditions: [] };
+    const set = { alerts: [a], ...rest };
+    extra = { "GET /api/alerts": { alerts: [], ...rest }, "POST /api/alerts": set, [`GET /api/chart/${A}/drawings`]: [line] };
+    const calls = await open();
+    await waitFor(() => expect(drawn.drawing?.onBell).toBeDefined());
+    await waitFor(() => expect(drawn.drawing!.drawings).toHaveLength(1));
+    expect(drawn.drawing!.canBell!(line)).toBe(true);
+    expect(drawn.drawing!.canBell!({ ...line, points: [{ time: "2026-05-29T10:00", price: 1 }, line.points[1]] })).toBe(false);
+    act(() => drawn.drawing!.onBell!(drawn.drawing!.drawings[0]));
+    await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.url === "/api/alerts")?.body).toMatchObject({
+      ticker: A, last: 10, line: { id: line.id, points: [["2026-05-29", 1], ["2026-06-01", 2]], log: false },
+    }));
+    await waitFor(() => expect(calls.find((c) => c.method === "PUT")?.body).toMatchObject({ extend: true }));
+  });
+
+  it("starts a trade's replay the day before it, with the buys and sells on, and only once", async () => {
+    window.location.hash = `#/chart?s=${A}&replay=2026-05-31`;
+    const calls = routes();
+    render(<ChartWorkspace params={new URLSearchParams({ s: A, replay: "2026-05-31" })} />);
+    await waitFor(() => expect(calls.some((c) => c.url.startsWith(`/api/chart/${A}?`) && c.url.includes("until=2026-05-31") && c.url.includes("fills=true"))).toBe(true));
+    expect(window.location.hash).not.toContain("replay");
   });
 });

@@ -14,6 +14,7 @@ import { Icon } from "../../ui/Icon";
 import { Segmented, usePopover } from "../../ui/kit";
 import { WatchButton } from "../today/WatchNote";
 import { Frames } from "./Frames";
+import type { Setup } from "./setups";
 
 export const LINES = ["MA10", "MA20", "MA50", "MA200", "EMA9", "EMA21"];
 const SPANS = ["3M", "6M", "1Y", "2Y", "All"];
@@ -80,13 +81,58 @@ export interface BarProps {
   /** "off" when it can be started, null when this program can't replay yet. */
   replay: "off" | "pick" | "on" | null;
   onReplay: () => void;
+  setups: SetupsProps;
+}
+
+export interface SetupsProps {
+  list: Setup[];
+  onSave: (name: string) => void;
+  onUse: (s: Setup) => void;
+  onRemove: (name: string) => void;
 }
 
 /** `id` added to the panes, or taken away when it is there; never more than fit. */
 export const withPane = (panes: string[], id: string): string[] =>
   panes.includes(id) ? panes.filter((p) => p !== id) : panes.length >= MAX_PANES ? panes : [...panes, id];
 
-function Indicators({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
+/** The chart's look under a name: one press puts it back. */
+function Setups({ list, onSave, onUse, onRemove }: SetupsProps) {
+  const [name, setName] = useState("");
+  return (
+    <form
+      className="setups"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim()) onSave(name.trim());
+        setName("");
+      }}
+    >
+      <h4>My setups</h4>
+      {list.length > 0 && (
+        <ul aria-label="My setups">
+          {list.map((s) => (
+            <li key={s.name}>
+              <button type="button" onClick={() => onUse(s)}>
+                {s.name}
+              </button>
+              <button type="button" className="ghost icon-btn" aria-label={`Remove the setup ${s.name}`} title="Remove" onClick={() => onRemove(s.name)}>
+                <Icon name="x" size={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="row">
+        <input aria-label="Name of the setup" placeholder="Name, e.g. EP" maxLength={24} value={name} onChange={(e) => setName(e.target.value)} />
+        <button type="submit" disabled={!name.trim()} title="Keeps the bars, averages, panes, dots, arrows, scale and second chart">
+          Save this chart
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Indicators({ q, setQ, setups }: Pick<BarProps, "q" | "setQ" | "setups">) {
   const { open, setOpen, ref } = usePopover();
   const toggle = (l: string) =>
     setQ((x) => ({ ...x, lines: x.lines.includes(l) ? x.lines.filter((y) => y !== l) : [...x.lines, l] }));
@@ -119,6 +165,7 @@ function Indicators({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
             ))}
           </div>
           <p className="muted hint">Up to {MAX_PANES}. Your own: write it under Formula.</p>
+          <Setups {...setups} />
         </div>
       )}
     </div>
@@ -165,6 +212,12 @@ function Lines({ data, q, setQ }: Pick<BarProps, "data" | "q" | "setQ">) {
                 onPick={(v) => setQ((x) => ({ ...x, period: v }))}
               />
             </>
+          )}
+          {!(q.timeframe in MINUTES) && (
+            <label className="check">
+              <input type="checkbox" checked={q.earnings !== false} onChange={(e) => setQ((x) => ({ ...x, earnings: e.target.checked }))} />
+              Earnings days (E)
+            </label>
           )}
           <Compare q={q} setQ={setQ} />
           {data && Object.keys(data.quick_anchors).length > 0 && (
@@ -368,7 +421,7 @@ export function SymbolBar(p: BarProps) {
         <Frames value={p.q.timeframe} onPick={(timeframe) => p.setQ((x) => ({ ...x, timeframe }))} minutes={!replaying} />
         {!p.tv && (
           <>
-            <Indicators q={p.q} setQ={p.setQ} />
+            <Indicators q={p.q} setQ={p.setQ} setups={p.setups} />
             <Lines data={p.data} q={p.q} setQ={p.setQ} />
             <Formula data={p.data} q={p.q} setQ={p.setQ} />
             <ShowChips q={p.q} setQ={p.setQ} />
@@ -478,7 +531,7 @@ export function ToolRail({ replay = null, onReplay, tv = false, onTv, tool, onTo
   );
 }
 
-export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv" | "replay" | "onReplay"> & { rail: RailProps }) {
+export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv" | "replay" | "onReplay" | "setups"> & { rail: RailProps }) {
   return (
     <div className="ws-tools-row">
       {p.rail.enabled && <ToolRail {...p.rail} phone />}
@@ -486,7 +539,7 @@ export function ToolsRow(p: Pick<BarProps, "q" | "setQ" | "data" | "tv" | "onTv"
       {!p.tv && <ReplayButton replay={p.replay} onReplay={p.onReplay} />}
       {!p.tv && (
         <>
-          <Indicators q={p.q} setQ={p.setQ} />
+          <Indicators q={p.q} setQ={p.setQ} setups={p.setups} />
           <Lines data={p.data} q={p.q} setQ={p.setQ} />
           <Formula data={p.data} q={p.q} setQ={p.setQ} />
           <ShowChips q={p.q} setQ={p.setQ} />

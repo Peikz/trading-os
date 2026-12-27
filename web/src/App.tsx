@@ -25,7 +25,7 @@ import { useSync } from "./shell/useSync";
 import { typing } from "./ui/kit";
 
 // Letters a place uses itself, so typing them does not open the search
-const OWN_KEYS: Partial<Record<Place, string>> = { today: "wfnt", chart: "jk" };
+const OWN_KEYS: Partial<Record<Place, string>> = { today: "wfnt", chart: "jkwfnt" };
 
 function PlaceView({ route }: { route: Route }) {
   const { place, tab, params } = route;

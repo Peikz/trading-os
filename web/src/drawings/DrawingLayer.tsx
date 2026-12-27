@@ -27,6 +27,10 @@ export interface DrawingProps {
   magnet?: boolean;
   /** The bell of a selected line: edit an alert, or set one at a level line's price. */
   onBell?: (d: Drawing) => void;
+  /** Can an alert sit on this sloping line? */
+  canBell?: (d: Drawing) => boolean;
+  /** A selected position: its shares and risk. */
+  onTrade?: (d: Drawing) => void;
 }
 
 interface Props extends DrawingProps {
@@ -59,7 +63,7 @@ function Mark({ s }: { s: Shape }) {
 }
 
 export function DrawingLayer(props: Props) {
-  const { handle, box, tool, share, redraw, drawings, onSave, onDelete, onComment, onBell } = props;
+  const { handle, box, tool, share, redraw, drawings, onSave, onDelete, onComment, onBell, canBell, onTrade } = props;
   const [, tick] = useState(0);
   redraw.current = () => tick((n) => n + 1);
   const [draft, setDraft] = useState<{ points: Point[]; to: Point } | null>(null);
@@ -374,14 +378,19 @@ export function DrawingLayer(props: Props) {
               Extend
             </button>
           )}
-          {onBell && ["hline", "hray", "alert"].includes(selected.tool) && (
+          {onTrade && selected.tool === "position" && (
+            <button type="button" className="chip-toggle" title="How many shares, what the stop costs, and the risk on margin" onClick={() => onTrade(selected)}>
+              Shares &amp; risk
+            </button>
+          )}
+          {onBell && (["hline", "hray", "alert"].includes(selected.tool) || canBell?.(selected)) && (
             <button
               type="button"
               className="chip-toggle"
-              title={selected.tool === "alert" ? "Its conditions, how often, its last day and note" : "Set a price alert at this line"}
+              title={selected.tool === "alert" || selected.bell ? "Its conditions, how often, its last day and note" : "Set a price alert at this line"}
               onClick={() => onBell(selected)}
             >
-              <Icon name={selected.tool === "alert" ? "note" : "bell"} size={14} /> {selected.tool === "alert" ? "Edit alert" : "Set alert"}
+              <Icon name={selected.tool === "alert" || selected.bell ? "note" : "bell"} size={14} /> {selected.tool === "alert" || selected.bell ? "Edit alert" : "Set alert"}
             </button>
           )}
           <button type="button" className="ghost icon-btn" aria-label={selected.tool === "alert" ? "Delete this alert" : "Delete this drawing"} title="Delete (Del)" onClick={() => onDelete?.(selected)}>
