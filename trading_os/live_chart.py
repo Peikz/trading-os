@@ -9,6 +9,7 @@ keys are in the environment; nothing here is saved.
 from __future__ import annotations
 
 import datetime as dt
+import html
 import os
 import threading
 import time
@@ -21,11 +22,15 @@ from trading_os import clock
 
 LATE = dt.timedelta(minutes=16)  # SIP on the free plan is 15 minutes late
 OPEN_MINUTE, CLOSE_MINUTE = 570, 960  # 09:30 and 16:00 New York
+CLOSED = dt.time(16, 0)
 FIRST, LAST = dt.time(4, 0), dt.time(20, 0)  # pre-market opens, after-hours ends
 POLL_S = 10  # a chart or a list asks again after this long while there is trading
 IDLE_S = 300
 HISTORY_TTL_S = 1800
 QUOTES_TTL_S = 5
+NEWS_TTL_S = 120
+NEWS_DAYS = 30  # the News tab goes this far back
+KEEP_NEWS = 50
 MAX_QUOTES = 200
 KEEP = 12  # histories kept in memory
 
@@ -145,6 +150,8 @@ class Live:
         self._lock = threading.Lock()
         self._history: dict[tuple, tuple[float, dt.datetime, pd.DataFrame]] = {}
         self._prices: dict[str, tuple[float, float | None]] = {}
+        self._recent: dict[tuple, tuple[float, pd.DataFrame]] = {}
+        self._news: dict[tuple, tuple[float, list[dict]]] = {}
 
     @property
     def client(self):
@@ -161,11 +168,21 @@ class Live:
         if start >= end:
             return pd.DataFrame(columns=COLUMNS)
         a, b = start.astimezone(dt.UTC), end.astimezone(dt.UTC)
+        key = (ticker, ask, a, b, feed)  # four charts of one stock ask for the same minutes
+        found = self._recent.get(key)
+        if found and self._tick() - found[0] < QUOTES_TTL_S:
+            return found[1]
         out = self.client.bars(
             [ticker], ask, a, b - dt.timedelta(seconds=1), adjustment="split", feed=feed
         )
         ts = pd.to_datetime(out["ts"], utc=True)
-        return out[(ts >= a) & (ts < b)].reindex(columns=COLUMNS)
+        out = out[(ts >= a) & (ts < b)].reindex(columns=COLUMNS)
+        with self._lock:
+            self._recent = {
+                k: v for k, v in self._recent.items() if self._tick() - v[0] < QUOTES_TTL_S
+            }
+            self._recent[key] = (self._tick(), out)
+        return out
 
     def _past(self, ticker: str, frame: Frame, start, end) -> tuple[pd.DataFrame, dt.datetime]:
         """The full-market history from `start` and where it ends (an earlier answer that is
@@ -232,6 +249,50 @@ class Live:
             for t in old:
                 self._prices[t] = (now, got.get(t))
         return {t: p for t in wanted if (p := self._prices[t][1]) is not None}
+
+    def news(self, schedule, ticker: str, day: dt.date | None, until: dt.date | None) -> list[dict]:
+        """Headlines on the stock, newest first: of the last weeks, or behind the move of `day`
+        (from the close before it to its own close). `until`: a replay, nothing after that
+        day's close."""
+        now = clock.ny_time(schedule, self.now()).replace(second=0, microsecond=0)
+        end = now + dt.timedelta(minutes=1)
+        if until:
+            end = min(end, _at(until, CLOSED))
+        start = end - dt.timedelta(days=NEWS_DAYS)
+        if day:
+            before = clock.sessions_back(schedule, day - dt.timedelta(days=1), 1)[0]
+            start, end = _at(before, CLOSED), min(end, _at(day, CLOSED))
+        if start >= end:
+            return []
+        key = (ticker, day, until)
+        found = self._news.get(key)
+        if found and self._tick() - found[0] < NEWS_TTL_S:
+            return found[1]
+        raw = self.client.news(ticker, start.astimezone(dt.UTC), end.astimezone(dt.UTC))
+        out = [item for n in raw if (item := headline(n)) is not None]
+        with self._lock:
+            self._news.pop(key, None)
+            self._news[key] = (self._tick(), out)
+            for old in list(self._news)[:-KEEP_NEWS]:
+                self._news.pop(old, None)
+        return out
+
+
+def headline(raw: dict) -> dict | None:
+    """One of Alpaca's articles as the page shows it: New York time, plain text, and the link
+    only when it is a web address."""
+    text, made = html.unescape(str(raw.get("headline") or "")).strip(), raw.get("created_at")
+    if not text or not made:
+        return None
+    at = pd.Timestamp(made).tz_convert(clock.NEW_YORK)
+    url = str(raw.get("url") or "")
+    return {
+        "time": f"{at:%Y-%m-%dT%H:%M}",
+        "headline": text,
+        "source": str(raw.get("source") or ""),
+        "url": url if url.startswith(("https://", "http://")) else None,
+        "stocks": len(raw.get("symbols") or []),  # many: a list of movers, not about this one
+    }
 
 
 def with_today(daily: pd.DataFrame, bar: dict | None) -> pd.DataFrame:

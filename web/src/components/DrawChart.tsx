@@ -12,12 +12,14 @@ import {
   type SeriesMarker,
   type Time,
 } from "lightweight-charts";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type MutableRefObject, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ChartData } from "../api";
 import { type ChartHandle, DrawingLayer, type DrawingProps } from "../drawings/DrawingLayer";
 import { type DrawTool, MINUTES, type Point } from "../drawings/model";
 import { Icon } from "../ui/Icon";
 import { LAYOUT, lineLook, T } from "./chartTheme";
+import { pictureOf } from "./picture";
+import { VolumeProfile } from "./volumeProfile";
 
 const NONE: never[] = [];
 
@@ -39,9 +41,21 @@ export interface Earned {
   lines: string[];
 }
 
+/** An N under a day that opened with a gap; `label` says how big. */
+export interface NewsMark {
+  time: string;
+  label: string;
+}
+
 interface Props {
   data: ChartData;
   earnings?: Earned[];
+  /** The N marks, and what one opens. */
+  news?: { marks: NewsMark[]; body: (m: NewsMark) => ReactNode };
+  /** How many shares traded at each price, at the right edge. */
+  profile?: boolean;
+  /** Filled in with a function that gives the chart as a PNG (base64) under a title. */
+  picture?: MutableRefObject<((title: string) => Promise<string>) | null>;
   height?: number | "fill"; // "fill": the parent's whole height (the Chart workspace)
   tool: Tool;
   /** The stock's drawings and what to do with a change; left out, `data`'s trend lines show. */
@@ -134,7 +148,7 @@ export function dayOf(t: Time | undefined): string | null {
 
 export function DrawChart({
   data, height = 560, tool, drawing, markerText = true, label = "Chart",
-  comments = NONE, onComment, onOpenComment, box: open = null, onRemovePane, steady = false, log = false, earnings = NONE,
+  comments = NONE, onComment, onOpenComment, box: open = null, onRemovePane, steady = false, log = false, earnings = NONE, news, profile = false, picture,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -168,7 +182,8 @@ export function DrawChart({
       if (out) continue;
       const w = el.offsetWidth;
       const left = Math.max(0, Math.min(width - w, x - w / 2));
-      const foot = tall * (1 - panes.length * PANE) - 4;
+      // An N stands on the E of the same bar
+      const foot = tall * (1 - panes.length * PANE) - 4 - (el.dataset.over ? 20 : 0);
       el.style.transform = `translate(${left}px, ${foot - (el.classList.contains("earn-card") ? 26 : 0)}px) translateY(-100%)`;
     }
     if (!layer.current) return;
@@ -375,11 +390,36 @@ export function DrawChart({
     handle?.chart.priceScale("right").applyOptions({ mode: log ? LOG : NORMAL });
   }, [log, handle?.chart]);
 
-  useEffect(() => place.current(), [comments, open, data, earnings, report]);
+  // Turned on and off without building the chart again
+  useEffect(() => {
+    if (!profile || !handle) return;
+    const { chart: c, series } = handle;
+    const p = new VolumeProfile(c, series, () => built.current?.data.candles ?? NONE);
+    series.attachPrimitive(p);
+    return () => {
+      if (chart.current === c) series.detachPrimitive(p); // else the chart is gone, and it with it
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- new bars are read through `built`
+  }, [profile, handle?.chart]);
+
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!picture) return;
+    picture.current = async (title) => {
+      if (!chart.current || !root.current) throw new Error("there is no chart yet");
+      return pictureOf(root.current, chart.current.takeScreenshot(), title);
+    };
+    return () => {
+      picture.current = null;
+    };
+  }, [picture]);
+
+  const marks = news?.marks ?? NONE;
+  useEffect(() => place.current(), [comments, open, data, earnings, report, marks]);
   useEffect(() => setReport(null), [data.ticker]);
 
   return (
-    <div className={height === "fill" ? "draw-fill" : undefined}>
+    <div ref={root} className={height === "fill" ? "draw-fill" : undefined}>
       <div
         ref={box}
         className={`chart tool-${tool}`}
@@ -415,7 +455,7 @@ export function DrawChart({
           </div>
         );
       })}
-      {earnings.length > 0 && (
+      {(earnings.length > 0 || marks.length > 0) && (
         <div className="earnings" ref={reports}>
           {earnings.map((e) => (
             <button
@@ -436,6 +476,29 @@ export function DrawChart({
               {e.lines.map((l) => (
                 <div key={l}>{l}</div>
               ))}
+            </div>
+          ))}
+          {marks.map((m) => (
+            <button
+              key={`n${m.time}`}
+              type="button"
+              className="earn news-mark"
+              data-time={m.time}
+              data-over={earnings.some((e) => e.time === m.time) || undefined}
+              title={m.label}
+              aria-label={m.label}
+              aria-expanded={report === `n${m.time}`}
+              onClick={() => setReport(report === `n${m.time}` ? null : `n${m.time}`)}
+            >
+              N
+            </button>
+          ))}
+          {marks.filter((m) => `n${m.time}` === report).map((m) => (
+            <div key="news" className="earn-card news-card" data-time={m.time} data-over={earnings.some((e) => e.time === m.time) || undefined} role="dialog" aria-label={`News of ${m.time}`}>
+              <button type="button" className="ghost icon-btn" aria-label="Close the news" onClick={() => setReport(null)}>
+                <Icon name="x" size={14} />
+              </button>
+              {news?.body(m)}
             </div>
           ))}
         </div>

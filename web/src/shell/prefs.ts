@@ -52,7 +52,7 @@ export function usePref<T>(key: string, fallback: T): [T, (v: T) => void] {
 
 /** The Chart's arrows and lines, one tap each (the Chart's symbol bar and the phone tools row).
  * The arrows (scan hits, buys and sells) are off unless switched on (Emil, 23 Dec 2026). */
-export const CHART_SHOW = { hits: false, fills: false, levels: true, comments: true, earnings: true };
+export const CHART_SHOW = { hits: false, fills: false, levels: true, comments: true, earnings: true, news: true, profile: false };
 export type ChartShow = typeof CHART_SHOW;
 export const CHART_SHOW_KEY = "chart-show-2";
 /** The saved switches. A choice saved while the arrows were on by default keeps only its lines. */
@@ -75,6 +75,13 @@ export const CHART_FORMULA_KEY = "chart-formula";
 /** What the Chart shows under the price, the second chart, and which side panels are open. */
 export const CHART_PANES_KEY = "chart-panes";
 export const CHART_SECOND_KEY = "chart-second";
+/** The charts beside the first: one, or three (`four`), each with its own bars. */
+export interface MoreCharts {
+  on: boolean;
+  frame: string;
+  four?: boolean;
+  frames?: [string, string];
+}
 /** Equal steps on the price scale are equal percentages. */
 export const CHART_LOG_KEY = "chart-log";
 /** Named setups of the chart, and the last choices for a trade on margin. */

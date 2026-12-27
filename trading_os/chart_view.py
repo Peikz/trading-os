@@ -216,10 +216,12 @@ def _day(x) -> str:
 
 
 MAX_PANES = 3
-# Panes under the price: id -> (name, formula, guide lines). "rs" is the stock against QQQ, and
-# "f:<formula>" is your own formula.
+# Panes under the price: id -> (name, formula, guide lines). "rs" is the stock against QQQ,
+# "grp" its industry's average (`trading_os.groups`, filled in by the API), and "f:<formula>" is
+# your own formula.
 PANES: dict[str, tuple[str, str, list[float]]] = {
     "rs": ("RS vs QQQ", "", []),
+    "grp": ("Industry", "", []),
     "rsi": ("RSI 14", "RSI14", [30, 70]),
     "macd": ("MACD 12-26", "MACD12.26", [0]),
     "stoc": ("Stochastic 14-3", "STOC14.3", [20, 80]),
@@ -238,6 +240,8 @@ def pane_lines(data: pd.DataFrame, picked: list[str], bench: pd.DataFrame | None
         name, text, guides = (pane[2:], pane[2:], []) if own else PANES[pane]
         item = {"id": pane, "name": name, "guides": guides, "values": [], "error": None}
         out.append(item)
+        if pane == "grp":
+            continue
         if pane == "rs":
             found = chart_series.indicator_lines(data, ["RS vs QQQ"], bench=bench)
             at = {p["time"]: p["value"] for p in found[0]["pts"]} if found else {}
