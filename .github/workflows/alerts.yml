@@ -1,6 +1,7 @@
 # Price alerts (Emil, 22 Oct 2026): every minute of the session, last close's BO-Watch and
 # MA-surf pivots, open positions' stops and the alerts added on the dashboard, with Alpaca's
 # real-time IEX prices; one push per event (trading_os/alerts.py, scripts/alert_watch.py).
+# Also the paper messages of the Nasdaq rule (trading_os/nasdaq_paper.py; Emil, 27 Dec 2026).
 # The cron-job.org timer starts it twice a session, 09:25 (until 12:44) and 12:45 (until 16:00)
 # New York, because a job may run at most 6 hours; there is no GitHub cron, since a late start
 # would only miss alerts. What fired is committed to the data repo when a run ends.
