@@ -15,6 +15,8 @@ export interface Drawing {
   colour: string | null;
   extend: boolean; // a trend line that runs on to the last bar
   label: string;
+  /** The alert that sits on this sloping line, in words; the page puts it here, it is not saved. */
+  bell?: string;
 }
 /** A drawing on its way: also the measuring tool, which is never saved. */
 export type Sketch = Omit<Drawing, "tool"> & { tool: DrawTool };
@@ -209,16 +211,25 @@ export function shapesOf(d: Sketch, s: Scale): Shape[] {
   const p = d.points.map(at);
   const seg = (a: XY, b: XY, more: object = {}): Shape => ({ kind: "seg", a, b, colour, ...more });
   const price = (y: number, value: number): Shape => ({ kind: "text", at: [s.width - 4, y - 5], text: value.toFixed(value >= 1 ? 2 : 4), colour, anchor: "end" });
+  /** The bell and its words over the middle of a line with an alert. */
+  const belled = (): Shape[] => {
+    if (!d.bell) return [];
+    const [x, y] = [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2];
+    return [
+      { kind: "bell", at: [x, y - 32], colour },
+      { kind: "text", at: [x + 17, y - 20], text: d.bell, colour, anchor: "start" },
+    ];
+  };
   switch (d.tool) {
     case "line": {
       const [a, b] = p[0][0] <= p[1][0] ? p : [p[1], p[0]];
       const end = s.x(s.axis.last);
       const out = [seg(a, d.extend && end > b[0] ? runOn(a, b, end) : b)];
       if (d.label) out.push({ kind: "text", at: [b[0] + 6, b[1] - 5], text: d.label, colour, anchor: "start" });
-      return out;
+      return [...out, ...belled()];
     }
     case "ray":
-      return [seg(p[0], runOn(p[0], p[1], s.width))];
+      return [seg(p[0], runOn(p[0], p[1], s.width)), ...belled()];
     case "hline":
       return [seg([0, p[0][1]], [s.width, p[0][1]]), price(p[0][1], d.points[0].price)];
     case "alert": {

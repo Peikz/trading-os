@@ -57,6 +57,16 @@ export function setActive(symbol: string, list?: string): void {
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
+/** Take a one-time wish (`replay`) out of the Chart's address once it is done. */
+export function dropParam(name: string): void {
+  const { place, tab, params } = parseHash(window.location.hash);
+  if (!params.has(name)) return;
+  const rest = new URLSearchParams(params);
+  rest.delete(name);
+  window.history.replaceState(null, "", hrefFor(place, tab, rest));
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+}
+
 /** Open a stock on the Chart (a new history entry). */
 export function openChart(symbol: string, list?: string): void {
   const t = clean(symbol);

@@ -400,3 +400,35 @@ main.place.wide .place-tabs { margin: 0; padding: 0 16px; }
   .frame-menu button { min-height: 44px; }
   .log-btn { min-width: 44px; min-height: 28px; }
 }
+
+/* A drawn position as a trade: shares, risk, margin (27 Dec 2026) */
+.trade-title { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s1); padding-right: 32px; }
+.trade-title .icon-btn { position: absolute; top: -4px; right: -8px; }
+.trade-box .row { align-items: flex-end; gap: var(--s1) var(--s2); margin: var(--s1) 0; }
+.trade-box label:not(.check) { display: grid; gap: 2px; font-size: 12px; color: var(--text-2); }
+.trade-box input[type="number"] { width: 110px; }
+.trade-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+.trade-facts > div { display: flex; flex-direction: column; padding: 6px 10px; background: var(--surface); }
+.trade-facts span, .trade-facts small { font-size: 12px; color: var(--text-2); }
+.trade-facts b { font-size: 16px; font-weight: 600; }
+.trade-order { align-items: center !important; }
+.trade-order code { flex: 1 1 100%; font: inherit; font-size: 13px; overflow-wrap: anywhere; }
+.trade-box .hint { margin: 6px 0; }
+
+/* Earnings days: an E at the foot of the bar, its numbers on a press */
+.earnings { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 3; }
+.earn { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: auto; width: 18px; min-width: 0; min-height: 18px; height: 18px; padding: 0; justify-content: center; border-radius: 50%; border: 1px solid var(--accent-line); background: var(--raised); color: var(--accent-text); font-size: 11px; font-weight: 600; line-height: 1; }
+.earn::after { content: ""; position: absolute; inset: -6px; }
+.earn-card { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; width: max-content; max-width: min(320px, 90%); padding: 6px 10px; font-size: 12px; background: var(--raised); border: 1px solid var(--line-2); border-radius: var(--r-sm); box-shadow: var(--shadow); }
+
+/* Saved chart setups */
+.setups { margin-top: var(--s2); }
+.setups ul { list-style: none; margin: 0 0 var(--s1); padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.setups li { display: inline-flex; align-items: center; }
+.setups input { width: 140px; }
+@media (max-width: 640px) {
+  .trade-box input:not([type="checkbox"]), .trade-box select, .setups input { font-size: 16px; min-height: 44px; }
+  .trade-box .row:not(.trade-order) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .trade-box .row input[type="number"], .trade-box .row select { width: 100%; min-width: 0; }
+  .trade-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

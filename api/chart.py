@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, field_validator
 from api.pages import Context, _frame
 from api.serialize import scalar
 from trading_os import (
+    alerts,
     board_data,
     chart_marks,
     chart_view,
@@ -72,6 +73,7 @@ class DrawingIn(BaseModel):
     colour: str | None = None
     extend: bool = False
     label: str = Field("", max_length=200)
+    last: float | None = None  # the last price: which side an alert on this line waits on
 
 
 class AnchorIn(BaseModel):
@@ -379,6 +381,14 @@ def register(app: FastAPI, ctx: Context) -> None:
         points = line.model_dump()
         return {"mark_id": chart_marks.move(ctx.root(), t, mark_id, points, old, False)}
 
+    @app.get("/api/chart/{ticker}/earnings")
+    def earnings(ticker: str, period: str = Query("2y", pattern="^(2y|10y)$")) -> list[dict]:
+        """The stock's earnings days with what it did on them (`stock_facts.earnings`)."""
+        t = _ticker(ticker)
+        eod = next((r for r in ctx.runs() if r.slot == "eod" and r.universe.exists()), None)
+        universe = read(str(eod.universe)) if eod else pd.DataFrame(columns=["ticker"])
+        return scalar(stock_facts.earnings(ctx.root(), t, replay_frame("eod", t, period), universe))
+
     # --- the drawing tools: every drawing on the stock, saved under an id the chart makes
 
     @app.get("/api/chart/{ticker}/drawings")
@@ -395,7 +405,16 @@ def register(app: FastAPI, ctx: Context) -> None:
             )  # fmt: skip
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {"mark_id": mark_id}
+        points = [[p.time, p.price] for p in body.points]
+        return {"mark_id": mark_id, "alerts": alerts_follow(mark_id, points, body.last)}
+
+    def alerts_follow(mark_id: str, points: list | None, last: float | None = None) -> int:
+        """An alert on this line goes with it, or ends with it; how many there were."""
+        schedule = ctx.cfg().schedule
+        day = clock.ny_time(schedule, dt.datetime.now(dt.UTC)).date()
+        if not clock.is_session(schedule, day):
+            day = clock.next_session(schedule, day)
+        return alerts.follow(ctx.root(), mark_id, points, schedule, day, last)
 
     @app.post("/api/chart/{ticker}/anchors")
     def add_anchor(ticker: str, anchor: AnchorIn) -> dict:
@@ -406,7 +425,7 @@ def register(app: FastAPI, ctx: Context) -> None:
     def remove_mark(ticker: str, mark_id: str) -> dict:
         mark_of(_ticker(ticker), mark_id)
         chart_marks.remove(ctx.root(), mark_id)
-        return {"removed": mark_id}
+        return {"removed": mark_id, "alerts": alerts_follow(mark_id, None)}
 
     # --- the stock's notes (all of them, with edit and delete) and tagged daily notes
 

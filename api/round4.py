@@ -11,6 +11,7 @@ Nothing here computes a number, changes a rule or places an order.
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from trading_os import (
     alerts,
     board_data,
     chart_marks,
+    clock,
     daily_notes,
     dashboard,
     ibd,
@@ -163,7 +165,9 @@ def register(app: FastAPI, ctx: Context, find_run, run_id, guide: Path = GUIDE) 
         positions = dashboard.latest_positions(root)
         if len(positions) and t in set(positions["ticker"]):
             places.append("an open position")
-        own = alerts.current(root)
+        schedule = ctx.cfg().schedule
+        day = clock.next_session(schedule, dt.date.today() - dt.timedelta(days=1))
+        own = alerts.on_session(alerts.current(root), schedule, day)
         places += [
             f"price alert {alerts.text(r)}" for r in own[own["ticker"] == t].to_dict("records")
         ]

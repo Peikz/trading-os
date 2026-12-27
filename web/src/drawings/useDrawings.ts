@@ -6,7 +6,9 @@ import type { Drawing } from "./model";
 
 type Step = { id: string; before: Drawing | null };
 
-export function useDrawings(symbol: string, onError: (e: Error) => void) {
+export function useDrawings(symbol: string, onError: (e: Error) => void, last: number | null = null) {
+  const price = useRef(last);
+  price.current = last;
   const [state, setState] = useState<{ symbol: string; list: Drawing[] }>({ symbol: "", list: [] });
   const [steps, setSteps] = useState<Step[]>([]);
   const [version, setVersion] = useState(0); // goes up when a change is stored
@@ -36,6 +38,7 @@ export function useDrawings(symbol: string, onError: (e: Error) => void) {
 
   /** Put `after` in the place of drawing `id` (null: take it away). */
   const write = (id: string, after: Drawing | null) => {
+    const now = price.current; // this stock's, also when another is open by the time it is sent
     setState((s) => {
       if (s.symbol !== symbol) return s;
       const known = s.list.some((d) => d.id === id);
@@ -43,7 +46,7 @@ export function useDrawings(symbol: string, onError: (e: Error) => void) {
       return { symbol, list: known ? s.list.map((d) => (d.id === id ? after : d)) : [...s.list, after] };
     });
     queue.current = queue.current
-      .then((): Promise<unknown> => (after ? api.saveDrawing(symbol, after) : api.removeMark(symbol, id)))
+      .then((): Promise<unknown> => (after ? api.saveDrawing(symbol, after, now) : api.removeMark(symbol, id)))
       .then(
         () => setVersion((v) => v + 1),
         (e: Error) => {

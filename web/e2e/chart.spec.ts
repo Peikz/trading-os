@@ -117,14 +117,14 @@ test("an anchored VWAP, a stock note, and search on / and on typed letters", asy
   await results.getByRole("option").first().click();
   await expect(symbol(page)).toHaveText(picks[0].ticker);
 
-  // "/" and a typed letter open the search; Enter on an exact ticker opens it on the Chart
+  // "/" and a typed letter (but W, F, N, T, J and K, which are keys here) open the search; Enter on an exact ticker opens it on the Chart
   await page.locator("body").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("/");
   await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.keyboard.press("w");
+  await page.keyboard.press("s");
   const search = page.getByRole("dialog", { name: "Search" }).getByRole("textbox");
-  await expect(search).toHaveValue("W");
+  await expect(search).toHaveValue("S");
   await search.fill(T.toLowerCase());
   await page.keyboard.press("Enter");
   await expect(symbol(page)).toHaveText(T);

@@ -31,6 +31,7 @@ from trading_os import (
     alert_conditions,
     alerts,
     board_data,
+    clock,
     conviction,
     daily_notes,
     dashboard,
@@ -44,6 +45,7 @@ from trading_os import (
     sizing,
     stock_notes,
     ticket,
+    trade_size,
 )
 
 # The fields the ticket reads from a board row (`ticket`, `board_data.make_ticket`)
@@ -93,6 +95,12 @@ class ConditionIn(BaseModel):
     value: float | str | None = None
 
 
+class AlertLine(BaseModel):
+    id: str = Field(pattern="^[0-9a-f]{10}$")  # the drawing it sits on
+    points: list[tuple[str, float]] = Field(min_length=2, max_length=2)
+    log: bool = False  # drawn on a log scale
+
+
 class AlertIn(BaseModel):
     ticker: str
     level: float | None = None
@@ -101,6 +109,8 @@ class AlertIn(BaseModel):
     conditions: list[ConditionIn] = Field(default_factory=list)
     repeat: Literal["once", "daily"] = "once"
     until: dt.date | None = None
+    line: AlertLine | None = None  # a sloping line: `level` is then worked out from it
+    last: float | None = None  # the last price: a new alert on a line waits on its other side
 
 
 class Shot(BaseModel):
@@ -159,6 +169,24 @@ class PlanIn(BaseModel):
     shares: int
     setup: str | None = None
     note: str = ""
+
+
+class TradeIn(BaseModel):
+    """A position drawn on the Chart. Left out: your settings' risk, the suggested shares, the
+    order kind that fits the last price."""
+
+    ticker: str
+    direction: Literal["long", "short"]
+    entry: float = Field(gt=0)
+    stop: float = Field(gt=0)
+    target: float | None = Field(None, gt=0)
+    last: float | None = Field(None, gt=0)
+    shares: int | None = Field(None, ge=1)
+    risk_pct: float | None = Field(None, gt=0, le=100)
+    margin: bool = False
+    need_pct: float = Field(trade_size.NEED_PCT, gt=0, le=100)
+    rate_pct: float = Field(trade_size.RATE_PCT, ge=0, le=100)
+    kind: Literal["market", "limit", "stop"] | None = None
 
 
 class WatchAdd(BaseModel):
@@ -280,17 +308,29 @@ def register(app: FastAPI, ctx: Context) -> None:
         stock_notes.add(ctx.root(), ticker.strip().upper(), text)
         return notes_of(ticker)
 
+    def line_day() -> dt.date:
+        """The session a sloping line's price is given for: today, or the next one to come."""
+        schedule, today = ctx.cfg().schedule, journal_view.ny_today(ctx.cfg())
+        if clock.is_session(schedule, today):
+            return today
+        return clock.next_session(schedule, today)
+
     @app.get("/api/alerts")
     def alert_list() -> dict:
         """Your price alerts that are on, and what fired today (New York's session)."""
         today = journal_view.ny_today(ctx.cfg())
-        on = alerts.current(ctx.root(), today)
+        on = alerts.on_session(alerts.current(ctx.root(), today), ctx.cfg().schedule, line_day())
         fired = alerts.fired(ctx.root(), today)
         cols = ["fired_ts", "kind", "ticker", "level", "price", "note"]
         return {
             "directions": list(alerts.DIRECTIONS),
             "alerts": [
-                r | {"text": alerts.text(r), "conditions": alert_conditions.load(r["conditions"])}
+                r
+                | {
+                    "text": alerts.text(r),
+                    "conditions": alert_conditions.load(r["conditions"]),
+                    "line": alerts.load_line(r["line"]),
+                }
                 for r in records(on)
             ],
             "conditions": alert_conditions.catalogue(),
@@ -300,10 +340,18 @@ def register(app: FastAPI, ctx: Context) -> None:
 
     def alert_save(a: AlertIn, alert_id: str | None = None) -> dict:
         conditions = [c.model_dump() for c in a.conditions]
+        level, schedule = a.level, ctx.cfg().schedule
         try:
+            line = alerts.clean_line(a.line.model_dump() if a.line else None, schedule)
+            if line:
+                level = alerts.line_level(line, schedule, line_day())
+                if level is None:
+                    raise ValueError("the line is under 0 by now")
+                if alert_id is None:
+                    a.direction = alerts.side_of(level, a.last, a.direction)
             saved = alerts.add(
-                ctx.root(), a.ticker, a.level, a.direction, a.note, conditions, a.repeat, a.until,
-                alert_id,
+                ctx.root(), a.ticker, level, a.direction, a.note, conditions, a.repeat, a.until,
+                alert_id, line,
             )  # fmt: skip
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -400,6 +448,72 @@ def register(app: FastAPI, ctx: Context) -> None:
         account_usd = acct.size_usd(usd_rate) if acct and usd_rate else None
         view = positions_view.open_view(ctx.root(), positions, account_usd)
         return positions, view, acct, usd_rate
+
+    # --- a trade from the Chart: its size and risk, also on margin
+
+    def trade_of(t: TradeIn) -> tuple[str, dict]:
+        tickers = my_watchlists.parse_tickers(t.ticker)
+        if not tickers:
+            raise HTTPException(400, "Not a ticker.")
+        _, held, acct, usd_rate = positions_now()
+        if acct is None or not usd_rate:
+            raise HTTPException(400, board_data.NO_ACCOUNT)
+        worth = {"long": 0.0, "short": 0.0}
+        for p in held.to_dict("records"):
+            price = p["entry_avg"] if pd.isna(p["last_close"]) else p["last_close"]
+            side = "long" if p["direction"] == "long" else "short"
+            worth[side] += abs(p["open_quantity"]) * price
+        try:
+            out = trade_size.work_out(
+                acct.size_usd(usd_rate), t.risk_pct or acct.risk_pct, acct.max_position_pct,
+                t.direction, t.entry, t.stop, shares=t.shares, margin=t.margin,
+                need_pct=t.need_pct, rate_pct=t.rate_pct, held_long=worth["long"],
+                held_short=worth["short"],
+            )  # fmt: skip
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        kind = t.kind or trade_size.order_kind(t.direction, t.entry, t.last)
+        text = None
+        if out["shares"] > 0:
+            args = (tickers[0], t.direction, out["shares"], kind, t.entry, t.stop)
+            text = trade_size.order_text(*args)
+        return tickers[0], out | {
+            "kind": kind,
+            "kinds": trade_size.ORDER_KINDS,
+            "order": text,
+            "currency": acct.currency,
+            "usd_rate": usd_rate,
+            "usual_risk_pct": acct.risk_pct,
+        }
+
+    @app.post("/api/trade/size")
+    def trade_view(t: TradeIn) -> dict:
+        """Shares, risk and margin of a trade drawn on the Chart (`trade_size`)."""
+        return scalar(trade_of(t)[1])
+
+    @app.post("/api/trade/plan")
+    def trade_plan(t: TradeIn) -> dict:
+        """The trade saved as a plan for the session it can still be made in. Nothing goes to
+        Saxo."""
+        ticker, out = trade_of(t)
+        if out["shares"] <= 0:
+            raise HTTPException(400, out["warnings"][0])
+        schedule = ctx.cfg().schedule
+        now = clock.ny_time(schedule, dt.datetime.now(dt.UTC))
+        day = now.date()
+        if not clock.is_session(schedule, day) or now >= clock.session_close(schedule, day):
+            day = clock.next_session(schedule, day)
+        note = [f"chart: {trade_size.ORDER_KINDS[out['kind']]}"]
+        if t.target:
+            note.append(f"target {t.target:.2f}")
+        if out["borrowed_usd"] > 0:
+            note.append(f"on margin, {out['leverage']:.1f}x the account")
+        plan_id = plans.create(
+            ctx.root(), day, ticker, t.direction, t.entry, t.stop, out["shares"], None,
+            ", ".join(note),
+        )  # fmt: skip
+        saved = f"Saved as a plan for {day:%a} {day.day} {day:%b}. Your fill will match it."
+        return {"plan_id": plan_id, "message": saved}
 
     @app.get("/api/journal/open")
     def journal_open() -> dict:

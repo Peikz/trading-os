@@ -312,8 +312,9 @@ function SettingsMenu({ sync }: { sync: Sync }) {
           </label>
           <p className="hotkeys">
             <kbd>/</kbd> or <kbd>Ctrl K</kbd> search, or just type a ticker · <kbd>↑</kbd> <kbd>↓</kbd>{" "}
-            or <kbd>J</kbd> <kbd>K</kbd> step through the list · on Today <kbd>F</kbd> watch, <kbd>N</kbd> note,{" "}
-            <kbd>T</kbd> the Saxo values, <kbd>W</kbd> bars (day, week, month)
+            or <kbd>J</kbd> <kbd>K</kbd> step through the list · on Today and the Chart{" "}
+            <kbd>F</kbd> watch, <kbd>N</kbd> note, <kbd>W</kbd> bars (day, week, month), <kbd>T</kbd> the Saxo values
+            (Today) or a trade&apos;s shares and risk (Chart)
           </p>
         </div>
       )}

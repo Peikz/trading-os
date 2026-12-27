@@ -287,6 +287,14 @@ export interface Alert {
   conditions?: AlertCondition[];
   repeat?: string;
   until?: string;
+  /** It sits on a sloping line: `level` is where that is today. */
+  line?: AlertLine | null;
+}
+
+export interface AlertLine {
+  id: string; // the drawing's
+  points: [string, number][];
+  log: boolean;
 }
 
 export interface AlertCondition {
@@ -312,6 +320,8 @@ export interface AlertBody {
   conditions: AlertCondition[];
   repeat: string; // once | daily
   until: string | null;
+  line?: AlertLine | null;
+  last?: number | null;
 }
 
 export interface Alerts {
@@ -534,6 +544,58 @@ export interface LiveQuotes {
   at: string | null;
   poll: number | null;
   quotes: Record<string, { last: number; chg_pct: number | null }>;
+}
+
+/** A day the stock reacted to its results (`stock_facts.earnings`). */
+export interface EarningsDay {
+  day: string;
+  timing: string | null;
+  gap_pct: number | null;
+  move_pct: number | null;
+  quarter: string | null;
+  eps_growth: number | null;
+  sales_growth: number | null;
+  filed: string | null;
+}
+
+/** A position drawn on the Chart, asked for its size and risk. */
+export interface TradeAsk {
+  ticker: string;
+  direction: "long" | "short";
+  entry: number;
+  stop: number;
+  target?: number;
+  last?: number;
+  shares?: number;
+  risk_pct?: number;
+  margin: boolean;
+  need_pct?: number;
+  rate_pct?: number;
+  kind?: string;
+}
+
+/** `trade_size.work_out`, in USD; with no room for a share only the first ones are there. */
+export interface TradeSize {
+  shares: number;
+  suggested: number;
+  capped: boolean;
+  usual_risk_pct: number;
+  currency: string;
+  usd_rate: number;
+  kind: string;
+  kinds: Record<string, string>;
+  order: string | null;
+  warnings: string[];
+  position_usd?: number;
+  position_pct?: number;
+  risk_usd?: number;
+  risk_pct?: number;
+  exposure_usd?: number;
+  leverage?: number;
+  borrowed_usd?: number;
+  interest_day_usd?: number;
+  call_price?: number | null;
+  gaps?: { pct: number; loss_usd: number; loss_pct: number }[];
 }
 
 /** Where a replay stands: the last day shown and the days to ask for to step one bar. */
@@ -1036,6 +1098,8 @@ export interface ChartQuery {
   panes?: string[];
   /** Your comments on the chart (drawn by the page, not asked from the API). */
   comments?: boolean;
+  /** The E under each earnings day (drawn by the page too). */
+  earnings?: boolean;
   /** The replay: the chart as it was at this day's close. */
   until?: string;
   /** Another stock drawn over this one, both in %. */
@@ -1061,6 +1125,7 @@ export const DEFAULT_INDICATORS = ["MA 10", "MA 20", "MA 50"];
 // only read or compute, or write outside the data repo, so they don't count.
 const NOT_WRITES = [
   /^\/api\/ticket$/,
+  /^\/api\/trade\/size$/,
   /^\/api\/journal\/import\/preview$/,
   /^\/api\/screener\/run/,
   /^\/api\/research\//,
@@ -1212,8 +1277,12 @@ export const api = {
   addLine: (ticker: string, body: { x0: string; y0: number; x1: string; y1: number; label?: string; extend: boolean }) =>
     post<{ mark_id: string }>(`/api/chart/${enc(ticker)}/lines`, body),
   drawings: (ticker: string) => request<Drawing[]>(`/api/chart/${enc(ticker)}/drawings`),
-  saveDrawing: (ticker: string, { id, ...body }: Drawing) =>
-    post<{ mark_id: string }>(`/api/chart/${enc(ticker)}/drawings/${enc(id)}`, body, "PUT"),
+  /** `last`: the last price, for an alert on the line (it may now wait on the other side). */
+  saveDrawing: (ticker: string, { id, ...body }: Drawing, last: number | null = null) =>
+    post<{ mark_id: string }>(`/api/chart/${enc(ticker)}/drawings/${enc(id)}`, { ...body, bell: undefined, last: last ?? undefined }, "PUT"),
+  earnings: (ticker: string, period: string) => request<EarningsDay[]>(`/api/chart/${enc(ticker)}/earnings?period=${period}`),
+  tradeSize: (t: TradeAsk) => post<TradeSize>("/api/trade/size", t),
+  tradePlan: (t: TradeAsk) => post<{ plan_id: string; message: string }>("/api/trade/plan", t),
   addAnchor: (ticker: string, day: string, label: string) =>
     post<{ mark_id: string }>(`/api/chart/${enc(ticker)}/anchors`, { day, label }),
   removeMark: (ticker: string, id: string) =>

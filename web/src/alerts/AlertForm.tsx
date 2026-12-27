@@ -15,6 +15,7 @@ export const bodyOf = (a: Alert): AlertBody => ({
   conditions: a.conditions ?? [],
   repeat: a.repeat ?? "once",
   until: a.until || null,
+  line: a.line ?? null,
 });
 
 /** An alert in words, also from a dashboard that still runs the older program. */
@@ -113,6 +114,7 @@ export function AlertForm({ menu, initial = EMPTY, submit, onSubmit, onCancel, t
         conditions: conds.map((x) => x.c),
         repeat,
         until: until || null,
+        line: initial.line ?? null,
       });
     } catch (e) {
       setError((e as Error).message);
@@ -136,7 +138,9 @@ export function AlertForm({ menu, initial = EMPTY, submit, onSubmit, onCancel, t
             <option key={d}>{d}</option>
           ))}
         </select>
-        <input
+        {initial.line ? (
+          <span className="num">your line, now {initial.level?.toFixed(2)}</span>
+        ) : <input
           aria-label="Price"
           type="number"
           step="any"
@@ -144,7 +148,7 @@ export function AlertForm({ menu, initial = EMPTY, submit, onSubmit, onCancel, t
           placeholder={kinds ? "Price (or leave empty)" : "Price"}
           value={level}
           onChange={(e) => setLevel(e.target.value)}
-        />
+        />}
       </div>
       {kinds && (
         <>

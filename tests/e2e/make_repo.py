@@ -269,6 +269,11 @@ def write_fundamentals(root: Path, cache: Path) -> None:
         "ticker": TICKERS[:2], "cik": pd.array([1, None], dtype="Int64"),
         "valid_from": None, "valid_to": None,
     }).to_parquet(folder / "ticker_cik.parquet")  # fmt: skip
+    # Each quarter reported about a month after its end, before the open
+    reported = [NYSE_DAY.rollforward(e + pd.Timedelta(days=30)) for e in ends]
+    pd.DataFrame({
+        "cik": 1, "reaction_session": [d.date() for d in reported], "timing": "pre-market",
+    }).to_parquet(folder / "earnings_events.parquet")  # fmt: skip
 
 
 def write_research(root: Path, cache: Path, days: list[dt.date], daily: pd.DataFrame) -> None:

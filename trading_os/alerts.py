@@ -31,22 +31,26 @@ from pathlib import Path
 
 import pandas as pd
 
-from trading_os import alert_conditions
+from trading_os import alert_conditions, clock
 from trading_os.manage import HOLD_SETUPS
 from trading_os.store import unique_stamp, write_whole
 
 # An edit is the same alert_id added again: its newest row counts. Files from before 25 Dec 2026
-# have no conditions, repeat or until.
+# have no conditions, repeat or until; before 27 Dec 2026 no `line`: a sloping line's alert, as
+# JSON {"id": the drawing's, "points": [[day, price], [day, price]], "log": bool}.
 COLUMNS = [
     "alert_id", "ticker", "level", "direction", "note", "action", "saved_ts",
-    "conditions", "repeat", "until",
+    "conditions", "repeat", "until", "line",
 ]  # fmt: skip
-SHOWN = ["alert_id", "ticker", "level", "direction", "note", "conditions", "repeat", "until"]
+SHOWN = [
+    "alert_id", "ticker", "level", "direction", "note", "conditions", "repeat", "until", "line",
+]  # fmt: skip
 DIRECTIONS = ("above", "below")
 REPEATS = ("once", "daily")
 PIVOT_SCANS = {"breakout_watch": "BO-Watch", "ma_surf": "MA-surf"}
 ITEM_COLUMNS = [
     "key", "kind", "ticker", "level", "direction", "note", "plan_stop", "conditions", "repeat",
+    "line",
 ]  # fmt: skip
 ADD_ALERT = False  # off since 23 Dec 2026 (Emil); True brings the +2R add push back
 ADD_R = 2.0  # the add trigger, in R over the entry (Emil OK 10 Nov 2026)
@@ -70,6 +74,99 @@ def _write(data_dir: Path, rows: list[dict]) -> None:
     write_whole(frame, out / f"{stamp:%Y%m%dT%H%M%S%f}.parquet")
 
 
+def line_level(line: dict, schedule, session: dt.date) -> float | None:
+    """Where a sloping line is on `session`. The chart has a bar per session, so a weekend takes
+    no room: the line climbs per session, not per day. On a log chart it climbs by the same
+    percentage. None when it has fallen to 0."""
+    (d0, y0), (d1, y1) = line["points"]
+    d0, d1 = dt.date.fromisoformat(d0), dt.date.fromisoformat(d1)
+
+    def bars(to: dt.date) -> int:
+        """Sessions from the first point to `to`, minus when it is before."""
+        first, last = min(d0, to), max(d0, to)
+        n = len(clock.sessions_between(schedule, first + dt.timedelta(days=1), last))
+        return n if to >= d0 else -n
+
+    share = bars(session) / bars(d1)
+    if line.get("log"):
+        return float(y0 * (y1 / y0) ** share)
+    level = y0 + (y1 - y0) * share
+    return float(level) if level > 0 else None
+
+
+def clean_line(line: dict | None, schedule) -> dict | None:
+    """A sloping line as it is stored; ValueError when no alert can sit on it."""
+    if line is None:
+        return None
+    points = [[str(day), float(price)] for day, price in line["points"]]
+    if len(points) != 2 or any(len(day) != 10 for day, _ in points):
+        raise ValueError("an alert needs a line drawn on daily bars")
+    if not all(0 < price < math.inf for _, price in points):
+        raise ValueError("the line needs prices above 0")
+    first, last = sorted(dt.date.fromisoformat(day) for day, _ in points)
+    if len(clock.sessions_between(schedule, first + dt.timedelta(days=1), last)) == 0:
+        raise ValueError("the line needs two different trading days")
+    return {"id": str(line.get("id") or ""), "points": points, "log": bool(line.get("log"))}
+
+
+def load_line(stored: object) -> dict | None:
+    return json.loads(stored) if isinstance(stored, str) and stored else None
+
+
+def on_session(mine: pd.DataFrame, schedule, session: dt.date) -> pd.DataFrame:
+    """Your alerts with the price their sloping line has on `session`. One whose line has fallen
+    to 0 is left out: without a price its conditions alone would fire it."""
+    if mine.empty:
+        return mine
+    rows = []
+    for r in mine.to_dict("records"):
+        line = load_line(r.get("line"))
+        if line:
+            r["level"] = line_level(line, schedule, session)
+            if r["level"] is None:
+                continue
+        rows.append(r)
+    return pd.DataFrame(rows, columns=mine.columns)
+
+
+def side_of(level: float, last: float | None, now: str) -> str:
+    """Which way an alert waits: up to a level over the last price, down to one under it."""
+    return now if last is None else "above" if level >= last else "below"
+
+
+def follow(
+    data_dir: Path, mark_id: str, points: list | None, schedule, session: dt.date,
+    last: float | None = None,
+) -> int:  # fmt: skip
+    """The alerts on drawing `mark_id` go where it went (`points`), or end with it (None).
+    Returns how many. Moved past the price they wait the other way, unless they have conditions:
+    then the side is what you chose."""
+    n = 0
+    for r in current(data_dir).to_dict("records"):
+        line = load_line(r["line"])
+        if not line or line["id"] != mark_id:
+            continue
+        n += 1
+        if points is None:
+            end(data_dir, r["alert_id"])
+            continue
+        if [[d, float(p)] for d, p in points] == line["points"]:
+            continue  # only its colour or name changed
+        try:
+            line = clean_line(line | {"points": points}, schedule)
+        except ValueError:
+            end(data_dir, r["alert_id"])  # no line an alert can sit on any more
+            continue
+        level = line_level(line, schedule, session) or r["level"]
+        side = r["direction"] if r["conditions"] else side_of(level, last, r["direction"])
+        until = dt.date.fromisoformat(r["until"]) if r["until"] else None
+        add(
+            data_dir, r["ticker"], level, side, r["note"] or "",
+            alert_conditions.load(r["conditions"]), r["repeat"], until, r["alert_id"], line,
+        )  # fmt: skip
+    return n
+
+
 def add(
     data_dir: Path,
     ticker: str,
@@ -80,9 +177,11 @@ def add(
     repeat: str = "once",
     until: dt.date | None = None,
     alert_id: str | None = None,
+    line: dict | None = None,
 ) -> str:
     """A new alert (or, with `alert_id`, that alert changed); returns its id. Without a price
-    (`level` None) it needs a condition other than the time."""
+    (`level` None) it needs a condition other than the time. `line`: a sloping line from
+    `clean_line`; `level` is then where it is today, and `on_session` moves it each day."""
     ticker = ticker.strip().upper()
     if not TICKER.match(ticker):
         raise ValueError(f"not a ticker: {ticker!r}")
@@ -108,6 +207,7 @@ def add(
         "conditions": alert_conditions.dump(conditions),
         "repeat": repeat,
         "until": until.isoformat() if until else "",
+        "line": json.dumps(line) if line else "",
     }
     _write(data_dir, [row])
     return alert_id
@@ -141,6 +241,7 @@ def current(data_dir: Path, today: dt.date | None = None) -> pd.DataFrame:
         conditions=live["conditions"].astype(object).fillna(""),
         repeat=live["repeat"].astype(object).fillna("once"),
         until=live["until"].astype(object).fillna(""),
+        line=live["line"].astype(object).fillna(""),
     )
     if today is not None:
         live = live[(live["until"] == "") | (live["until"] >= today.isoformat())]
@@ -150,7 +251,9 @@ def current(data_dir: Path, today: dt.date | None = None) -> pd.DataFrame:
 def text(row: dict) -> str:
     """When an alert fires, in words: `above 12.50 · RVOL ≥ 2`."""
     level = row.get("level")
-    parts = [] if level is None or pd.isna(level) else [f"{row['direction']} {level:.2f}"]
+    where = "your line, now " if load_line(row.get("line")) else ""
+    has = level is not None and not pd.isna(level)
+    parts = [f"{row['direction']} {where}{level:.2f}"] if has else []
     parts += [alert_conditions.text(c) for c in alert_conditions.load(row.get("conditions"))]
     return " · ".join(parts)
 
@@ -284,6 +387,7 @@ def own_items(mine: pd.DataFrame, session: dt.date | None = None) -> pd.DataFram
                 "plan_stop": None,
                 "conditions": r.get("conditions") or "",
                 "repeat": r.get("repeat") or "once",
+                "line": r.get("line") or "",
             }
         )
     return pd.DataFrame(out, columns=ITEM_COLUMNS)
@@ -324,7 +428,8 @@ def message(hit: dict, when: str) -> tuple[str, str]:
     else:
         seen = list(hit.get("seen") or [])
         word = "over" if hit["direction"] == "above" else "under"
-        what = seen.pop(0) if pd.isna(level) and seen else f"{word} {level:.2f}"
+        where = "your line at " if load_line(hit.get("line")) else ""
+        what = seen.pop(0) if pd.isna(level) and seen else f"{word} {where}{level:.2f}"
         title = f"🔔 {t} {what}"
         body = "\n".join([f"Now {price:.2f} · {when}", *seen, *filter(None, [hit.get("note")])])
     return title, body

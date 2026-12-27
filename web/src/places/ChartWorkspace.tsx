@@ -14,7 +14,7 @@ import { DrawChart, type Point, type Tool } from "../components/DrawChart";
 import { type Drawing, MINUTES, visibleOn } from "../drawings/model";
 import { useDrawings } from "../drawings/useDrawings";
 import { useChartData, useQuotes } from "../live/useLive";
-import { setActive, syncFromRoute, useActive } from "../shell/active";
+import { dropParam, setActive, syncFromRoute, useActive } from "../shell/active";
 import { CHART_FORMULA_KEY, CHART_LOG_KEY, CHART_PANES_KEY, CHART_SECOND_KEY, CHART_SHOW_KEY, CHART_SIDES_KEY, DRAW_MAGNET_KEY, readChartShow, readPref, useArrowKeys, usePref, writePref } from "../shell/prefs";
 import { nameOf, useNames } from "../shell/symbols";
 import { ALL, chartListOf, useRunPick, useTodayRuns } from "../shell/todayRun";
@@ -22,9 +22,12 @@ import { PHONE, typing, useMedia } from "../ui/kit";
 import { BottomPanel } from "./chart/BottomPanel";
 import { CommentBox, type OpenComment, useComments } from "./chart/Comments";
 import { type SortKey, sortRows, useChartList, useChartLists, useListView } from "./chart/lists";
+import { useEarnings } from "./chart/earnings";
 import { ReplayBar, useReplay } from "./chart/Replay";
 import { type Frame, SecondChart } from "./chart/SecondChart";
 import { PhoneHeader, quote, SymbolBar, ToolRail, ToolsRow } from "./chart/SymbolBar";
+import { lookOf, type Setup, useSetups, withSetup } from "./chart/setups";
+import { TradeBox } from "./chart/TradeBox";
 import { TradingViewChart, tvSymbol } from "./chart/TradingViewChart";
 import { ColumnsMenu, ListFilter, ListPicker, PhoneList, Sheet, WatchTable } from "./chart/WatchPanel";
 import { endOfBar } from "../replay/trade";
@@ -173,10 +176,11 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   const [q, setQ] = useState<ChartQuery>(() => ({ ...FIRST_QUERY, ...readChartShow(), formula: readPref(CHART_FORMULA_KEY, ""), panes: readPref<string[]>(CHART_PANES_KEY, []) }));
   useEffect(() => writePref(CHART_PANES_KEY, q.panes ?? []), [q.panes]);
   useEffect(() => writePref(CHART_FORMULA_KEY, q.formula ?? ""), [q.formula]);
-  useEffect(() => writePref(CHART_SHOW_KEY, { hits: q.hits, fills: q.fills, levels: q.levels, comments: q.comments !== false }), [q.hits, q.fills, q.levels, q.comments]);
+  useEffect(() => writePref(CHART_SHOW_KEY, { hits: q.hits, fills: q.fills, levels: q.levels, comments: q.comments !== false, earnings: q.earnings !== false }), [q.hits, q.fills, q.levels, q.comments, q.earnings]);
   const [version, setVersion] = useState(0);
   const [past, setPast] = useState<string | null>(null); // the replay's day: what is later stays hidden
-  const asked = useMemo(() => (past ? { ...q, until: past } : q), [q, past]);
+  const [review, setReview] = useState(false); // the replay of a trade from the journal: with its buys and sells
+  const asked = useMemo(() => (past ? { ...q, until: past, fills: q.fills || review } : q), [q, past, review]);
   const { data, error } = useChartData(symbol, asked, version);
   const minutes = q.timeframe in MINUTES;
   // Another stock, or back to days: the newest bars again
@@ -223,7 +227,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
     setNotesVersion((v) => v + 1);
   };
   const startComment = (at: Point) => {
-    setWriting({ key: `${at.time}|${at.price}|${Date.now()}`, id: null, day: at.time, at, text: "" });
+    setWriting({ key: `${at.time}|${at.price}|${Date.now()}`, id: null, day: at.time.slice(0, 10), at, text: "" });
     setTool("none");
   };
   const openComment = (id: string) => {
@@ -237,17 +241,32 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   const fail = (e: Error) => setFlash(`Error: ${e.message}`);
   const fresh = data !== null && data.ticker === symbol;
   const toolsOn = (q.timeframe === "Daily" || minutes) && fresh && data.timeframe === q.timeframe && !tv;
-  const drawings = useDrawings(symbol, fail);
   const now = inReplay ? undefined : live?.quotes[symbol];
-  const alerts = useAlerts(symbol, quote(row, data, symbol, now).last, setFlash);
-  const [editing, setEditing] = useState<string | null>(null); // the alert whose form is open
-  useEffect(() => setEditing(null), [symbol, tv]);
+  const last = quote(row, data, symbol, now).last;
+  const drawings = useDrawings(symbol, fail, inReplay ? null : last);
+  const alerts = useAlerts(symbol, last, setFlash);
+  const reloadAlerts = useRef(alerts.reload);
+  reloadAlerts.current = alerts.reload;
   useEffect(() => {
-    if (!editing) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setEditing(null);
+    if (drawings.version) reloadAlerts.current(); // an alert on a line goes where the line went
+  }, [drawings.version]);
+  const [editing, setEditing] = useState<string | null>(null); // the alert whose form is open
+  const [trading, setTrading] = useState<string | null>(null); // the position whose shares and risk are open
+  useEffect(() => {
+    setEditing(null);
+    setTrading(null);
+  }, [symbol, tv]);
+  useEffect(() => {
+    if (!editing && !trading) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setEditing(null);
+      setTrading(null);
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editing]);
+  }, [editing, trading]);
+  const traded = trading && !inReplay ? drawings.list.find((d) => d.id === trading) : undefined;
   const edited = editing ? alerts.find(editing) : null;
   const [magnet, setMagnet] = usePref<boolean>(DRAW_MAGNET_KEY, false);
   const undo = useRef<(() => void) | null>(null);
@@ -265,7 +284,11 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   // in this replay stay
   const [made, setMade] = useState<string[]>([]);
   const shown = drawings.list.filter((d) => visibleOn(d, q.timeframe));
-  const lines = past ? shown.filter((d) => made.includes(d.id) || d.points.every((p) => p.time <= past)) : shown;
+  const belled = (d: Drawing): Drawing => {
+    const a = d.tool === "line" || d.tool === "ray" ? alerts.onLine(d.id) : null;
+    return a ? { ...d, bell: `${a.direction} ${a.level?.toFixed(2)} today` } : d;
+  };
+  const lines = past ? shown.filter((d) => made.includes(d.id) || d.points.every((p) => p.time <= past)) : shown.map(belled);
   const startReplay = (day: string) => {
     setMade([]);
     replay.start(day);
@@ -276,6 +299,67 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
     setWriting(null);
     setEditing(null);
     replay.pick();
+  };
+  // "Replay this trade" in the Journal: straight to the day before it, with your buys and sells
+  const wished = params.get("replay");
+  const wishedFor = (params.get("s") ?? "").toUpperCase();
+  const begin = useRef(startReplay);
+  begin.current = startReplay;
+  useEffect(() => {
+    if (!wished || !symbol || symbol !== wishedFor) return;
+    const old = Date.now() - Date.parse(wished) > 600 * 86400000; // two years of bars, with some before it
+    setQ((x) => ({ ...x, timeframe: "Daily", period: old ? "10y" : x.period }));
+    setTv(false);
+    setReview(true);
+    begin.current(wished);
+    dropParam("replay");
+  }, [wished, wishedFor, symbol]);
+  useEffect(() => {
+    if (replay.mode === "off") setReview(false);
+  }, [replay.mode]);
+
+  const earnings = useEarnings(symbol, q.period, q.earnings !== false && !minutes && !tv, fresh ? data.candles : undefined, past);
+
+  // The same keys as on Today: W the bars, F watch, N a comment on the last bar; T a trade
+  const press = useRef<(key: string) => boolean>(() => false);
+  press.current = (key) => {
+    if (!symbol) return false;
+    if (key === "w") setQ((x) => ({ ...x, timeframe: x.timeframe === "Daily" ? "Weekly" : x.timeframe === "Weekly" ? "Monthly" : "Daily" }));
+    else if (inReplay || replay.mode === "pick") return false;
+    else if (key === "f") watching.toggle();
+    else if (key === "n" && fresh && !tv && data.candles.length) {
+      const bar = data.candles[data.candles.length - 1];
+      startComment({ time: bar.time, price: bar.close });
+    } else if (key === "t" && toolsOn) {
+      const mine = shown.filter((d) => d.tool === "position");
+      if (trading) setTrading(null);
+      else if (mine.length) setTrading(mine[mine.length - 1].id);
+      else setTool("position");
+    } else return false;
+    return true;
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (typing(e) || e.ctrlKey || e.metaKey || e.altKey || document.querySelector(".palette-back")) return;
+      if (press.current(e.key.toLowerCase())) e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const [setups, setSetups] = useSetups();
+  const mySetups = {
+    list: setups,
+    onSave: (name: string) => {
+      setSetups(withSetup(setups, { name, look: lookOf(q), log, second }));
+      setFlash(`Saved as ${name}`);
+    },
+    onUse: (s: Setup) => {
+      setQ((x) => ({ ...x, ...s.look, ...(inReplay && (s.look.timeframe ?? "") in MINUTES ? { timeframe: x.timeframe } : {}) }));
+      setLog(s.log);
+      setSecond(s.second);
+    },
+    onRemove: (name: string) => setSetups(setups.filter((s) => s.name !== name)),
   };
   const rail = { tool, onTool: setTool, enabled: toolsOn && replay.mode !== "pick", alerts: alerts.ready, replaying: inReplay, minutes, magnet, onMagnet: () => setMagnet(!magnet), onUndo: drawings.undo };
 
@@ -302,6 +386,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
     tv,
     replay: data?.replay === undefined || minutes ? null : replay.mode,
     onReplay,
+    setups: mySetups,
     onTv: () => {
       replay.stop();
       setTv(!tv);
@@ -314,6 +399,22 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
     if (d.tool === "alert") return alerts.save(d);
     if (inReplay) setMade((ids) => [...ids, d.id]);
     return drawings.save(d);
+  };
+  const removeDrawing = (d: Drawing) => {
+    if (d.tool === "alert") return alerts.remove(d);
+    if (alerts.onLine(d.id)) setFlash("The alert on this line is gone too");
+    if (d.id === trading) setTrading(null);
+    drawings.remove(d);
+  };
+  const onSlope = (d: Drawing) => (d.tool === "line" || d.tool === "ray") && d.points.every((p) => p.time.length === 10);
+  const onBell = (d: Drawing) => {
+    setTrading(null);
+    if (d.tool === "alert") return setEditing(d.id);
+    if (!onSlope(d)) return alerts.at(d.points[0].price);
+    const there = alerts.onLine(d.id);
+    if (there) return setEditing(there.alert_id);
+    if (d.tool === "line" && !d.extend) saveDrawing({ ...d, extend: true }); // it is watched past its end
+    alerts.addOnLine(d, log);
   };
   const replayBar = <ReplayBar r={replay} candles={fresh ? data.candles : []} daily={q.timeframe === "Daily"} />;
   const chart = (
@@ -333,11 +434,17 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
           drawing={{
             drawings: !fresh ? [] : inReplay ? lines : [...lines, ...alerts.lines(data.candles[data.candles.length - 1].time)],
             onSave: toolsOn && drawings.loaded ? saveDrawing : undefined,
-            onDelete: (d) => (d.tool === "alert" ? alerts.remove(d) : drawings.remove(d)),
-            onBell: alerts.ready && !inReplay ? (d) => (d.tool === "alert" ? setEditing(d.id) : alerts.at(d.points[0].price)) : undefined,
+            onDelete: removeDrawing,
+            onBell: alerts.ready && !inReplay ? onBell : undefined,
+            canBell: onSlope,
+            onTrade: inReplay ? undefined : (d) => {
+              setEditing(null);
+              setTrading(d.id);
+            },
             onToolDone: () => setTool("none"),
             magnet,
           }}
+          earnings={earnings}
           onRemovePane={(id) => setQ((x) => ({ ...x, panes: (x.panes ?? []).filter((p) => p !== id) }))}
           comments={q.comments === false ? undefined : past ? comments.filter((c) => (dayOf(c.id) ?? c.time) <= past) : comments}
           onComment={
@@ -388,6 +495,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
           />
         </div>
       )}
+      {traded && toolsOn && <TradeBox key={traded.id} symbol={symbol} drawing={traded} last={last} onClose={() => setTrading(null)} onSaved={reload} />}
       {flash && (
         <p className="flash" role="status">
           {flash}
@@ -420,7 +528,7 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
         <PhoneHeader {...bar} />
         {chart}
         {replayBar}
-        <ToolsRow q={q} setQ={setQ} data={data} rail={rail} tv={tv} onTv={bar.onTv} replay={bar.replay} onReplay={onReplay} />
+        <ToolsRow q={q} setQ={setQ} data={data} rail={rail} tv={tv} onTv={bar.onTv} replay={bar.replay} onReplay={onReplay} setups={mySetups} />
         {!inReplay && bottom}
         {!inReplay && <Sheet title={position}>
           <div className="sheet-picker">

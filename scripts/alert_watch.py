@@ -46,10 +46,12 @@ def last_close_candidates(data_dir: Path, cfg, session: dt.date) -> pd.DataFrame
 
 def watch_list(data_dir: Path, cfg, session: dt.date) -> pd.DataFrame:
     positions = dashboard.latest_positions(data_dir)
+    # A sloping line's price is another one each session
+    own = alerts.on_session(alerts.current(data_dir, session), cfg.schedule, session)
     items = [
         alerts.pivot_items(last_close_candidates(data_dir, cfg, session), session),
         alerts.stop_items(positions, session),
-        alerts.own_items(alerts.current(data_dir, session), session),
+        alerts.own_items(own, session),
     ]
     if alerts.ADD_ALERT:
         sessions = clock.sessions_back(cfg.schedule, session, 15)

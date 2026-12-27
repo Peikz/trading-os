@@ -63,6 +63,12 @@ def previous_session(schedule: Schedule, session: dt.date) -> dt.date:
     return cal.date_to_session(day, direction="previous").date()
 
 
+def next_session(schedule: Schedule, day: dt.date) -> dt.date:
+    """The first session after `day`, which need not be a session itself."""
+    cal = _calendar(schedule.calendar)
+    return cal.date_to_session(pd.Timestamp(day) + pd.Timedelta(days=1), direction="next").date()
+
+
 def sessions_back(schedule: Schedule, until: dt.date, count: int) -> list[dt.date]:
     """The `count` sessions ending at `until` (inclusive when it is a session), oldest first."""
     cal = _calendar(schedule.calendar)
