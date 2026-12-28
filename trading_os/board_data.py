@@ -113,10 +113,10 @@ def collect(
 
 
 def tags(row: Mapping[str, Any]) -> list[str]:
-    """The card's tags: the 1-month gainers note first, a second signal, heat, heavily shorted,
-    IBD, a volume build before the day, funds."""
+    """The card's tags: the second opinion and the 1-month gainers note first, a second signal,
+    heat, heavily shorted, IBD, a volume build before the day, funds."""
     out = []
-    for key in ("gainers_note", "second_tag", "heat_tag", "si_tag", "ibd_tag"):
+    for key in ("opinion_note", "gainers_note", "second_tag", "heat_tag", "si_tag", "ibd_tag"):
         v = row.get(key)
         if isinstance(v, str) and v:
             out.append(v)
@@ -721,8 +721,9 @@ def why(row: Mapping[str, Any]) -> dict:
             part = part.strip()
             if part:
                 points.append({"ok": not part.startswith("❌"), "text": _plain(part)})
-    gainer = row.get("gainers_note")  # always on top (Emil, 26 Dec 2026)
-    lines = [_plain(gainer)] if isinstance(gainer, str) and gainer else []
+    top = [row.get(key) for key in ("opinion_note", "gainers_note")]  # always on top (Emil)
+    top = [t for t in top if isinstance(t, str) and t]
+    lines = [_plain(t) for t in top]
     hold, median = row.get("grade_hold_sessions"), row.get("grade_stat_days_median")
     if hold is not None and not pd.isna(hold):
         tail = f" (median {median:.0f})" if median is not None and not pd.isna(median) else ""
@@ -735,7 +736,7 @@ def why(row: Mapping[str, Any]) -> dict:
     if n is not None and not pd.isna(n) and mean is not None and not pd.isna(mean):
         won = f"{win:.0f}% won, " if win is not None and not pd.isna(win) else ""
         lines.append(f"{int(n):,} past trades in 2016-26: {won}average {mean:+.2f}R.")
-    lines += [_plain(t) for t in tags(row) if t != gainer]
+    lines += [_plain(t) for t in tags(row) if t not in top]
     return {
         "summary": _plain(summary) if isinstance(summary, str) and summary else None,
         "points": points,

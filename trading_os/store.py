@@ -183,6 +183,10 @@ AUDIT_COLUMNS = [
     # On the 1-month gainers list in the last 63 sessions, holdout H12 (`gainers_mark`)
     "gainers_1m",
     "gainers_note",
+    # Take or skip by the frozen second opinion, holdout H14 (`second_opinion`)
+    "opinion_take",
+    "opinion_score",
+    "opinion_note",
 ]
 _PHASE2_FLOAT = ["pivot", "order_stop", "risk_adr", "base_len"]
 _PHASE2_BOOL = ["b1", "b2", "b3", "b4", "b5"]

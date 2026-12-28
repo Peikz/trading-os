@@ -14,7 +14,7 @@ from typing import Any
 
 import pandas as pd
 
-from trading_os import clock, context, gainers_mark, notify
+from trading_os import clock, context, gainers_mark, notify, second_opinion
 from trading_os.notify import SCAN_LABELS, SLOT_LABELS
 from trading_os.store import RunContext
 
@@ -252,6 +252,7 @@ def build(
     when = clock.both_times(ctx.run_ts).replace("NY", "New York").replace("CPH", "Copenhagen")
     run_line = f"_Run {ctx.run_ts:%Y-%m-%d %H:%M} UTC ({when}) · {kind}_"
     lines = [TOP_ANCHOR, title, "", run_line, ""]
+    lines += second_opinion.report_lines(results, SCAN_LABELS)  # on top too (28 Dec 2026)
     lines += gainers_mark.report_lines(results, SCAN_LABELS)  # always on top (Emil, 26 Dec 2026)
     pushed = [n for n in results if n in selected]
     logged = [n for n in results if n not in selected]
