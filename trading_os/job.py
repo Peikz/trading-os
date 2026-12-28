@@ -219,6 +219,7 @@ def run(slot: str, label: str, args: argparse.Namespace) -> int:
     results = _with_float(results)
     results = _with_sales_note(results)
     results = _with_gainers_mark(results, args.data_dir, cfg, session, slot, df)
+    results = _with_second_opinion(results, args.data_dir, cfg, session, slot, df, extras)
     results = _with_heat_tags(results, args.data_dir, session)
     ibd_info = _ibd_state(args.data_dir, session, slot, extras)
     results = _with_ibd(results, ibd_info)
@@ -564,6 +565,40 @@ def _with_sales_note(results: dict) -> dict:
         return out
     except Exception as exc:  # noqa: BLE001
         status(f"Sales note: FAILED ({type(exc).__name__}), left out")
+        return results
+
+
+def _spy_close(data_dir: Path, session, extras: dict) -> float | None:
+    """SPY's close of this session: this run's breadth row, else the one the close run stored."""
+    row = extras.get("breadth")
+    today = row.iloc[0].to_dict() if row is not None and len(row) else None
+    spy = ibd.spy_daily(data_dir, session, today)
+    ok = len(spy) and spy["session_date"].iloc[-1] == session
+    return float(spy["close"].iloc[-1]) if ok else None
+
+
+def _with_second_opinion(
+    results: dict, data_dir: Path, cfg, session, slot: str, df, extras: dict
+) -> dict:
+    """Take or skip on the hits of our setups (`second_opinion`, holdout H14). A note only: a
+    problem leaves the columns out."""
+    from trading_os import gainers_mark, second_opinion
+
+    if not any(len(results.get(s, ())) for s in second_opinion.SCANS):
+        return results
+    try:
+        today = None
+        if slot in ("eod", "ah"):
+            today = enrich.todays_bars(df, session)
+            today = second_opinion.with_spy(today, _spy_close(data_dir, session, extras))
+        stocks = gainers_mark.stocks(data_dir, df["ticker"])
+        out = second_opinion.attach(results, data_dir, cfg, session, stocks, today)
+        takes = [h["opinion_take"] for h in out.values() if "opinion_take" in h]
+        n, unknown = sum(len(t) for t in takes), sum(int(t.isna().sum()) for t in takes)
+        status(f"Second opinion: {n} hits, {unknown} unknown")
+        return out
+    except Exception as exc:  # noqa: BLE001
+        status(f"Second opinion: FAILED ({type(exc).__name__}), left out")
         return results
 
 

@@ -21,7 +21,7 @@ KEEP = (
     "rs_pct", "pct_from_52w_high", "ret_22", "ret_63", "dist_ma10_adr", "above_ma50", "above_ma200",
     "market_cap", "vol_build", "earnings_in_sessions", "plan_entry", "plan_stop", "plan_risk_usd",
     "pivot", "grade_why", "grade_stat_mean_r", "grade_stat_win_pct", "si_tag", "ibd_tag",
-    "heat_tag", "gainers_note", "industry_rank", "signal_id",
+    "heat_tag", "gainers_note", "opinion_note", "industry_rank", "signal_id",
 )  # fmt: skip
 INFO = ("sector", "industry", "exchange")
 

@@ -631,11 +631,15 @@ def wrap(parts: Iterable[str], width: int) -> list[str]:
     return lines
 
 
+def _top_notes(row: Mapping[str, Any]) -> list[str]:
+    notes = (row.get(key) for key in ("opinion_note", "gainers_note"))
+    return [text for text in notes if isinstance(text, str) and text]
+
+
 def _block(row: Mapping[str, Any], scan: str, slot: str) -> list[Line]:
     out = [Line("hit", "▸ " + _first_line(row, scan, slot))]
-    gainer = row.get("gainers_note")  # always on top (Emil, 26 Dec 2026): a note, not a grade
-    if isinstance(gainer, str) and gainer:
-        out.append(Line("plan", INDENT + gainer))
+    # always on top, notes, not grades: the second opinion (28 Dec 2026), 1-month gainers (26 Dec)
+    out += [Line("plan", INDENT + text) for text in _top_notes(row)]
     out += [Line("plan", INDENT + text) for text in grade_lines(row)]
     second_tag = row.get("second_tag")  # the stock's first plan is still open (13 Nov 2026)
     if isinstance(second_tag, str) and second_tag:
@@ -683,9 +687,7 @@ def _grade_line_rows(partial, shown, name, slot) -> list[Line]:
         tail = "" if score is None or pd.isna(score) else f" · B {score:+.2f}R"
         seen_text = f"  ↑ {seen}" if seen else ""
         out.append(Line("hit", f"▸ {_first_line(row, name, slot)}{tail}{seen_text}"))
-        gainer = row.get("gainers_note")
-        if isinstance(gainer, str) and gainer:
-            out.append(Line("plan", INDENT + gainer))
+        out += [Line("plan", INDENT + text) for text in _top_notes(row)]
     return out
 
 
