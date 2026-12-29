@@ -2,7 +2,7 @@
 
 import pytest
 
-from trading_os import board_data
+from trading_os import board_data, tv
 
 
 @pytest.fixture(autouse=True)
@@ -19,3 +19,13 @@ def _no_telegram(monkeypatch):
     them (and then mocks requests.post)."""
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_nyse_count(monkeypatch):
+    """Tests never ask TradingView how many NYSE issues rose; the Zweig note is left out."""
+
+    def off(rising):
+        raise ConnectionError
+
+    monkeypatch.setattr(tv, "count_nyse", off)

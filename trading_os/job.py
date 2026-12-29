@@ -38,6 +38,7 @@ from trading_os import (
     tv,
     universe,
     watchlists,
+    zweig,
 )
 from trading_os.config import INTRADAY_SLOTS, load_config
 from trading_os.history_metrics import LOOKBACK_SESSIONS
@@ -220,6 +221,7 @@ def run(slot: str, label: str, args: argparse.Namespace) -> int:
     results = _with_sales_note(results)
     results = _with_gainers_mark(results, args.data_dir, cfg, session, slot, df)
     results = _with_second_opinion(results, args.data_dir, cfg, session, slot, df, extras)
+    results = _with_zweig(results, args.data_dir, session, slot, extras)
     results = _with_heat_tags(results, args.data_dir, session)
     ibd_info = _ibd_state(args.data_dir, session, slot, extras)
     results = _with_ibd(results, ibd_info)
@@ -648,7 +650,8 @@ def _close_market_head(data_dir: Path, session, ibd_info: dict | None) -> list[s
         light, *qqq_ma = breadth.short_lines(row)
         stats = heat.load(data_dir)
         tag = [ibd.tag(ibd_info)] if ibd_info else []
-        return [light, *heat.short_line(stats, row.get("scan_count")), *qqq_ma, *tag]
+        thrust = zweig.short_line(row)
+        return [light, *heat.short_line(stats, row.get("scan_count")), *thrust, *qqq_ma, *tag]
     except Exception as exc:  # noqa: BLE001 - the push goes out without the line
         status(f"Market line: FAILED ({type(exc).__name__}), left out")
         return []
@@ -1012,6 +1015,32 @@ def _with_sizing(results: dict, data_dir: Path, cfg) -> dict:
     return planned
 
 
+def _zweig(data_dir: Path, cfg, session) -> dict:
+    """The Zweig breadth thrust's columns (`zweig`). A note: a problem leaves them out."""
+    try:
+        out = zweig.today(data_dir, cfg, session, tv.count_nyse(True), tv.count_nyse(False))
+        status("Zweig breadth thrust: saved")
+        return out
+    except Exception as exc:  # noqa: BLE001
+        status(f"Zweig breadth thrust: FAILED ({type(exc).__name__}), left out")
+        return {}
+
+
+def _with_zweig(results: dict, data_dir: Path, session, slot: str, extras: dict) -> dict:
+    """Sessions since the last Zweig signal on the hits of our setups: today's row at the close
+    and after it, else the last close's. Saved only."""
+    try:
+        if "breadth" in extras and len(extras["breadth"]):
+            row = extras["breadth"].iloc[0].to_dict()
+        else:
+            until = session + dt.timedelta(days=1) if slot == "ah" else session
+            row = breadth.latest_eod_row(data_dir, until)
+        return zweig.attach(results, row)
+    except Exception as exc:  # noqa: BLE001
+        status(f"Zweig mark: FAILED ({type(exc).__name__}), left out")
+        return results
+
+
 def _breadth_and_light(data_dir: Path, cfg, session, slot: str, uni: pd.DataFrame):
     """(extras, the report's header, the push's head). EOD: today's breadth row and lines.
     Pre-market: the light for today, last close's breadth and the pre-market movers. Weekly:
@@ -1057,11 +1086,13 @@ def _breadth_and_light(data_dir: Path, cfg, session, slot: str, uni: pd.DataFram
         count = pm_row.get("scan_count")
         return {"breadth_pm": pd.DataFrame([pm_row])}, lines + heat.push_lines(stats, count), head
     row = {**breadth.breadth_row(uni, qqq, cfg, data_dir, session), **indexes}
+    row.update(_zweig(data_dir, cfg, session))
     status(f"Breadth: saved ({row['ratio_days_available']} of 10 days for the ratios)")
     status("Market Light: " + ("computed" if row["light"] else "waiting for inputs"))
-    lines = breadth.push_lines(row) + heat.push_lines(stats, row.get("scan_count"))
+    lines = breadth.push_lines(row) + zweig.short_line(row)
+    lines += heat.push_lines(stats, row.get("scan_count"))
     light, *qqq_ma = breadth.short_lines(row)
-    head = [light, *heat.short_line(stats, row.get("scan_count")), *qqq_ma]
+    head = [light, *heat.short_line(stats, row.get("scan_count")), *zweig.short_line(row), *qqq_ma]
     return {"breadth": pd.DataFrame([row])}, lines, head
 
 
