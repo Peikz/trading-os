@@ -25,6 +25,7 @@ import pandas as pd
 from trading_os import clock, history, timer
 from trading_os.config import INTRADAY_SLOTS, load_config
 from trading_os.logsafe import run_guarded, status
+from trading_os.memo import Memo, versions
 from trading_os.store import PARQUET_OPTIONS, AlreadyWritten
 
 OUTCOME_COLUMNS = [
@@ -65,6 +66,16 @@ def load_candidates(data_dir: Path) -> pd.DataFrame:
     out = pd.concat(frames, ignore_index=True)
     out["session_date"] = pd.to_datetime(out["session_date"]).dt.date
     return out
+
+
+_kept = Memo(keep=2)
+
+
+def candidates_kept(data_dir: Path) -> pd.DataFrame:
+    """`load_candidates`, kept until a file is added or changes (it reads every run there ever
+    was: about 7 s); a copy each time."""
+    files = sorted((Path(data_dir) / "data" / "candidates").glob("*/*.parquet"))
+    return _kept.get((str(data_dir), versions(files)), lambda: load_candidates(data_dir)).copy()
 
 
 def done_pairs(data_dir: Path) -> set[tuple[str, int]]:

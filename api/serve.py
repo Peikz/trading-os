@@ -13,7 +13,11 @@ next to this checkout (where the Streamlit app looks too).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
+import threading
+import time
+import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -21,14 +25,54 @@ DIST = REPO / "web" / "dist"
 
 
 def make_app(data: Path, dist: Path = DIST):
+    from fastapi.middleware.gzip import GZipMiddleware
     from fastapi.staticfiles import StaticFiles
 
     from api.main import create_app
 
+    class Built(StaticFiles):
+        """The built app. The names in assets/ change with their content, so the browser may keep
+        those for good; index.html is asked for each time."""
+
+        def file_response(self, full_path, *args, **kwargs):
+            out = super().file_response(full_path, *args, **kwargs)
+            built = Path(full_path).parent.name == "assets"
+            out.headers["Cache-Control"] = (
+                "public, max-age=31536000, immutable" if built else "no-cache"
+            )
+            return out
+
     app = create_app(data)
+    app.add_middleware(GZipMiddleware, minimum_size=2000, compresslevel=5)  # for a phone
     if (dist / "index.html").exists():
-        app.mount("/", StaticFiles(directory=dist, html=True), name="web")
+        app.mount("/", Built(directory=dist, html=True), name="web")
     return app
+
+
+# What the first page asks for: read once at the start, so that page does not wait for it
+WARM = (
+    "symbols",
+    "chart-lists",
+    "chart-lists/hits",
+    "market",
+    "chart/QQQ",
+    "chart/QQQ/earnings",
+    "chart/QQQ/quarters",
+)
+
+
+def warm(port: int, wait_s: float = 30) -> None:
+    """Ask for `WARM` as soon as the server answers; a failure changes nothing."""
+    base = f"http://127.0.0.1:{port}/api/"
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end:
+        with contextlib.suppress(OSError):
+            urllib.request.urlopen(base + "health", timeout=10).close()
+            break
+        time.sleep(0.2)
+    for path in WARM:
+        with contextlib.suppress(OSError):
+            urllib.request.urlopen(base + path, timeout=60).close()
 
 
 def main() -> None:
@@ -47,6 +91,7 @@ def main() -> None:
             "web/dist is missing: run `npm run build` in web/ (scripts/start_web.ps1 does)."
         )
     print(f"Trading OS on http://127.0.0.1:{args.port}  (data: {data})")
+    threading.Thread(target=warm, args=(args.port,), daemon=True).start()
     uvicorn.run(make_app(data), host="127.0.0.1", port=args.port, log_level="warning")
 
 

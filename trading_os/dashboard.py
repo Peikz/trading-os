@@ -10,6 +10,7 @@ The app shows the criteria; it never picks the grade.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import subprocess
 import time
@@ -20,6 +21,7 @@ import pandas as pd
 
 from trading_os import clock, gitlock, watchlists
 from trading_os import conviction as conviction_of
+from trading_os.memo import Memo, version
 from trading_os.store import PARQUET_OPTIONS
 
 # Latest in the day first.
@@ -126,6 +128,33 @@ def list_runs(data_dir: Path, include_manual: bool = True) -> list[Run]:
         key=lambda r: (r.session, -SLOT_ORDER[r.slot], r.kind == "scheduled", r.created),
         reverse=True,
     )
+
+
+_runs = Memo(keep=8)
+
+
+def runs_now(data_dir: Path, include_manual: bool = True) -> list[Run]:
+    """`list_runs`, kept until a run's file is added or removed: told by the names in the folders,
+    as Windows can be late with a folder's write time."""
+    root = Path(data_dir)
+    names = []
+    for kind in ("data/candidates", "data/breadth", "data/breadth_pm", "reports"):
+        for year in _names(root / kind):
+            names.append((kind, year, _names(root / kind / year)))
+    if include_manual:
+        manual = root / "data" / "manual"
+        for run in _names(manual):
+            made = version(manual / run / "candidates.parquet")
+            names.append(("manual", run, _names(manual / run), made))
+    key = (str(root), include_manual, tuple(names))
+    return list(_runs.get(key, lambda: list_runs(root, include_manual)))
+
+
+def _names(folder: Path) -> tuple[str, ...]:
+    try:
+        return tuple(sorted(os.listdir(folder)))
+    except OSError:  # not there, or a file
+        return ()
 
 
 def chart_for(run: Run, scan: str, ticker: str) -> Path | None:

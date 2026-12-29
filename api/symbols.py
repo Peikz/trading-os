@@ -12,13 +12,19 @@ from pathlib import Path
 from fastapi import FastAPI, Response
 
 from api.pages import Context
+from trading_os.memo import Memo, version
 
 NAMES = Path("data") / "ep_enrich" / "tickers.parquet"
 
 
 def register(app: FastAPI, ctx: Context) -> None:
+    kept = Memo(keep=2)
+
     def names() -> dict[str, str]:
         path = ctx.root() / NAMES
+        return kept.get((str(path), version(path)), lambda: read_names(path))
+
+    def read_names(path: Path) -> dict[str, str]:
         if not path.exists():
             return {}
         try:

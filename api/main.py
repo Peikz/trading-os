@@ -84,8 +84,8 @@ class _Cache:
         key = (path, _mtime(Path(path)))
         with self.lock:
             if key not in self.frames:
-                if len(self.frames) > 16:
-                    self.frames.clear()
+                while len(self.frames) >= 32:  # the oldest go
+                    del self.frames[next(iter(self.frames))]
                 self.frames[key] = board_data.scan_frames(path)
             return self.frames[key]
 
@@ -93,8 +93,8 @@ class _Cache:
         key = (str(path), _mtime(path))
         with self.lock:
             if key not in self.tables:
-                if len(self.tables) > 16:
-                    self.tables.clear()
+                while len(self.tables) >= 32:
+                    del self.tables[next(iter(self.tables))]
                 self.tables[key] = pd.read_parquet(path)
             return self.tables[key]
 
@@ -147,7 +147,7 @@ def create_app(data_dir: Path | str | None = None, config_path: Path | str | Non
     def runs(manual: bool | None = None) -> list[dashboard.Run]:
         """The runs: with the manual test runs when the browser asked (`X-Manual-Runs`)."""
         include = _manual.get() if manual is None else manual
-        return dashboard.list_runs(root(), include_manual=include)
+        return dashboard.runs_now(root(), include_manual=include)
 
     def find_run(rid: str) -> dashboard.Run:
         for r in runs(manual=True):
@@ -265,7 +265,9 @@ def create_app(data_dir: Path | str | None = None, config_path: Path | str | Non
             if hits is None:
                 raise HTTPException(404, "No such run today.")
         else:
-            hits = board_data.collect(found, cfg(), cache.scan_frames, exchanges, everything=every)
+            hits = board_data.collect_kept(
+                found, cfg(), cache.scan_frames, exchanges, everything=every
+            )
         if wanted and len(hits):
             order = {x: i for i, x in enumerate(wanted)}
             hits = hits[hits["ticker"].isin(order)]

@@ -15,6 +15,8 @@ from typing import Any
 
 import yaml
 
+from trading_os.memo import Memo, version
+
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "config" / "scans.yaml"
 
 SLOTS = frozenset({"pm", "am", "mid", "close", "eod", "ah", "weekly"})
@@ -509,10 +511,19 @@ class Config:
     grading: Mapping[str, Any]
 
 
+_kept = Memo(keep=4)
+
+
 def load_config(path: Path | str = DEFAULT_PATH) -> Config:
     with open(path, encoding="utf-8") as fh:
         raw = yaml.safe_load(fh)
     return parse_config(raw)
+
+
+def current(path: Path | str = DEFAULT_PATH) -> Config:
+    """`load_config`, kept until the file changes: reading it takes 0.3 s and the dashboard asks
+    for it per stock."""
+    return _kept.get((str(path), version(path)), lambda: load_config(path))
 
 
 def parse_config(raw: Any) -> Config:
