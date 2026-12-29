@@ -24,6 +24,7 @@ import { OpenRuleChecks } from "./journal/RuleCheck";
 import { Trades } from "./journal/Trades";
 import { LiveResults } from "./LiveResults";
 import { Positions } from "./Positions";
+import { TickerInput } from "../shell/stockSearch";
 
 const OPEN_COLUMNS = [
   "ticker", "direction", "entry_date", "entry_avg", "open_quantity", "order_stop",
@@ -157,7 +158,7 @@ function LogTab() {
       <b>Log a fill (an entry, an add, a partial sell or the exit)</b>
       <div className="row">
         <input aria-label="Date" type="date" value={form.date} onChange={set("date")} />
-        <input aria-label="Ticker" placeholder="Ticker" value={form.ticker} onChange={set("ticker")} />
+        <TickerInput label="Ticker" placeholder="Ticker" value={form.ticker} onChange={(ticker) => setForm({ ...form, ticker })} />
         <select aria-label="Side" value={form.side} onChange={set("side")}>
           <option>buy</option>
           <option>sell</option>
@@ -276,7 +277,7 @@ function PlansTab() {
       <b>New plan</b>
       <div className="row">
         <input aria-label="For session" type="date" value={form.session} onChange={set("session")} />
-        <input aria-label="Plan ticker" placeholder="Ticker" value={form.ticker} onChange={set("ticker")} />
+        <TickerInput label="Plan ticker" placeholder="Ticker" value={form.ticker} onChange={(ticker) => setForm({ ...form, ticker })} />
         <select aria-label="Direction" value={form.direction} onChange={set("direction")}>
           <option>long</option>
           <option>short</option>

@@ -14,6 +14,7 @@ import { Sparkline } from "./chart/WatchPanel";
 import { useSparks } from "./chart/lists";
 import { ALERTS_HREF, go, hrefFor, showsAlerts } from "../routes";
 import { openChart } from "../shell/active";
+import { TickerInput } from "../shell/stockSearch";
 import { nameOf, useNames } from "../shell/symbols";
 import { Icon } from "../ui/Icon";
 import { PHONE, useMedia, usePopover } from "../ui/kit";
@@ -194,7 +195,7 @@ function NewList({ onCreated }: { onCreated: (name: string) => void }) {
       <h2>New list</h2>
       <div className="row">
         <input aria-label="New list name" placeholder="Name of the list" value={name} onChange={(e) => setName(e.target.value)} />
-        <input aria-label="First tickers" placeholder="First tickers, e.g. ABCD, EFGH" value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <TickerInput many label="First tickers" placeholder="First tickers, e.g. ABCD, EFGH" value={typed} onChange={setTyped} />
         <button className="primary" disabled={!name.trim() || !typed.trim()} onClick={create}>
           Create
         </button>
@@ -286,12 +287,13 @@ function ListView({ name, phone, onChanged }: { name: string; phone: boolean; on
       <span className="grow" />
       {!phone && (
         <>
-          <input
-            aria-label="Add tickers"
+          <TickerInput
+            many
+            label="Add tickers"
             placeholder="Add tickers, e.g. ABCD, EFGH"
             value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && typed.trim() && add(typed)}
+            onChange={setTyped}
+            onEnter={() => typed.trim() && add(typed)}
           />
           <button className="primary" disabled={!typed.trim()} onClick={() => add(typed)}>
             Add
@@ -345,7 +347,7 @@ function ListView({ name, phone, onChanged }: { name: string; phone: boolean; on
       <>
         {head}
         <div className="phone-add">
-          <input aria-label="Add tickers" placeholder="Add tickers" value={typed} onChange={(e) => setTyped(e.target.value)} />
+          <TickerInput many label="Add tickers" placeholder="Add tickers" value={typed} onChange={setTyped} />
           <button className="primary" disabled={!typed.trim()} onClick={() => add(typed)}>
             Add
           </button>
