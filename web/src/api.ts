@@ -17,7 +17,7 @@ export type MoodLevel = "green" | "amber" | "red";
 export interface Mood {
   level: MoodLevel | null;
   word: string;
-  reasons: { level: MoodLevel; text: string }[];
+  reasons: { level: MoodLevel | "none"; text: string }[];
   quotes: Tile[];
 }
 

@@ -15,7 +15,7 @@ from typing import Any
 
 import pandas as pd
 
-from trading_os import breadth, funds13f, heat, ibd, notify, sales_note, volume_build
+from trading_os import breadth, funds13f, heat, ibd, notify, sales_note, volume_build, zweig
 from trading_os.memo import Memo, versions
 
 BAR_COLUMNS = ["session_date", "open", "high", "low", "close", "volume"]
@@ -301,6 +301,9 @@ def tiles(row: Mapping[str, Any], ibd_info: Mapping | None, heat_text: str | Non
             ibd.sell_days(ibd_info["state"], ibd_info["dist_count"]) if ibd_info else None,
         ),
     ]
+    thrust = zweig.text(row)
+    if thrust:
+        out.append(("Zweig thrust", thrust, None))
     for name in ("spy", "qqq", "vix"):
         close = row.get(f"{name}_close")
         if close is not None and not pd.isna(close):
@@ -814,6 +817,9 @@ def market_mood(
             level = "green" if "🟢" in words else "red" if "🔴" in words else "amber"
             days = ibd.sell_days(ibd_info["state"], ibd_info["dist_count"])
             reasons.append({"level": level, "text": f"IBD: {_plain(words).lower()} ({days})."})
+    thrust = zweig.reason(row)
+    if thrust:
+        reasons.append(thrust)
     word = None if not row and not ibd_info else market_word(row, ibd_info, heat_text)[0]
     mood = MOOD_LEVELS.get(word)
     quotes = []

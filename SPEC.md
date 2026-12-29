@@ -313,6 +313,10 @@ EP gappers enter EP-Watch; when B1–B4 pass, they move to BO-Watch.
   the move against the pivot, and a warning when it is up more than 1 ADR pre-market; the study plan
   sits once under each section (all grade C, `push_ungraded`). The EOD push names what is held back
   ("In the pre-market push: ..."). Only the push moves: the hits are saved with the EOD run.
+- Zweig breadth thrust (Emil, 29 Dec 2026): a note, not a rule (`zweig.py`). The 10-day average share of rising
+  NYSE issues; the signal is a close over 61.5 % within 10 sessions of one under 40 %. The reading is on the
+  Market page and under the market word on top of the dashboard; the push has a line only while a signal can
+  come and in the 63 sessions after one. Hits of the five setups keep `zweig_day` for a later count.
 - Heat tag (Emil, 22 Oct 2026): every hit of a scan with a study setup carries how that setup did at the
   latest scan count's heat on 2016-21 / 2022-26 (`heat.tag`: held / mixed / lost / few trades, net R a
   trade, trades) in the push and the report. It is a fact, not a grade: A/B grades stay with the

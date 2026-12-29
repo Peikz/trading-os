@@ -187,6 +187,8 @@ AUDIT_COLUMNS = [
     "opinion_take",
     "opinion_score",
     "opinion_note",
+    # Sessions since the last Zweig breadth thrust, 0-63 (`zweig`)
+    "zweig_day",
 ]
 _PHASE2_FLOAT = ["pivot", "order_stop", "risk_adr", "base_len"]
 _PHASE2_BOOL = ["b1", "b2", "b3", "b4", "b5"]

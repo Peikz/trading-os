@@ -173,6 +173,15 @@ def fetch_details(tv_tickers: list[str], fields: list[str]) -> pd.DataFrame:
     return raw.rename(columns={"ticker": "tv_ticker"}).set_index("tv_ticker")
 
 
+def count_nyse(rising: bool) -> int:
+    """How many NYSE issues (funds and preferreds in) closed up, or down, today."""
+    move = col("change") > 0 if rising else col("change") < 0
+    query = Query().select("change").where(col("exchange") == "NYSE", move).limit(1)
+    query.query.pop("filter2", None)  # the default filter would drop preferreds and funds
+    total, _ = query.get_scanner_data(timeout=30)
+    return int(total)
+
+
 def fetch_fx(symbol: str) -> float:
     """Last price of a currency pair, e.g. FX_IDC:USDDKK (DKK per USD)."""
     query = Query().select("close").set_tickers(symbol)
