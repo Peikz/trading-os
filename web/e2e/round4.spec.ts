@@ -14,6 +14,7 @@ test("search: a ticker shows its scan hits, lists and notes; an unknown one is n
   await page.getByRole("button", { name: "Search stocks, pages and tabs" }).click();
   const box = palette(page).getByRole("textbox");
   await box.fill(T.toLowerCase());
+  await palette(page).getByRole("option", { name: /^Pages and notes for/ }).click();
   const detail = palette(page).getByRole("region", { name: `${T} everywhere` });
   await expect(detail).toContainText("scan hits");
   await expect(detail).toContainText("On:");

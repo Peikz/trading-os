@@ -4,6 +4,7 @@
 import { useState } from "react";
 import type { Alert, AlertBody, AlertCondition, Alerts, ConditionKind } from "../api";
 import { Icon } from "../ui/Icon";
+import { TickerInput } from "../shell/stockSearch";
 
 export const EMPTY: AlertBody = { ticker: "", level: null, direction: "above", note: "", conditions: [], repeat: "once", until: null };
 
@@ -132,7 +133,7 @@ export function AlertForm({ menu, initial = EMPTY, submit, onSubmit, onCancel, t
       }}
     >
       <div className="row">
-        {tickerFixed ? <b>{ticker}</b> : <input aria-label="Ticker" placeholder="Ticker" value={ticker} onChange={(e) => setTicker(e.target.value)} />}
+        {tickerFixed ? <b>{ticker}</b> : <TickerInput label="Ticker" placeholder="Ticker" value={ticker} onChange={setTicker} />}
         <select aria-label="When it trades" value={side} onChange={(e) => setSide(e.target.value)}>
           {(menu?.directions ?? ["above", "below"]).map((d) => (
             <option key={d}>{d}</option>

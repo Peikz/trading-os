@@ -67,6 +67,9 @@ describe("Search that filters as you type", () => {
     });
     const input = open();
     fireEvent.change(input, { target: { value: A } });
+    const more = await screen.findByRole("option", { name: `Pages and notes for “${A}”` });
+    expect(screen.queryByLabelText("Search details")).not.toBeInTheDocument(); // only stocks until asked
+    fireEvent.click(more);
     const detail = await screen.findByRole("region", { name: `${A} everywhere` });
     expect(within(detail).getByText(/last 30 runs/)).toBeInTheDocument();
     expect(within(detail).getByText("EP after hours")).toBeInTheDocument();

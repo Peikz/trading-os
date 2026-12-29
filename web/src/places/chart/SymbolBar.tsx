@@ -11,6 +11,7 @@ import { LAST_FORMULA_KEY, MAX_PANES, readPref } from "../../shell/prefs";
 import { DRAW_TOOLS, MINUTES } from "../../drawings/model";
 import { nameOf, useNames } from "../../shell/symbols";
 import { Icon } from "../../ui/Icon";
+import { TickerInput } from "../../shell/stockSearch";
 import { Segmented, usePopover } from "../../ui/kit";
 import { WatchButton } from "../today/WatchNote";
 import { Frames } from "./Frames";
@@ -267,7 +268,7 @@ function Compare({ q, setQ }: Pick<BarProps, "q" | "setQ">) {
     >
       <h4>Compare with</h4>
       <div className="row">
-        <input aria-label="Compare with a stock" placeholder={q.compare ?? "Ticker, e.g. QQQ"} value={text} onChange={(e) => setText(e.target.value)} />
+        <TickerInput label="Compare with a stock" placeholder={q.compare ?? "Ticker, e.g. QQQ"} value={text} onChange={setText} />
         <button type="submit" disabled={!text.trim()}>
           Compare
         </button>

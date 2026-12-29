@@ -68,9 +68,12 @@ function Footer() {
   return line ? <footer className="page-foot muted">{line}</footer> : null;
 }
 
+/** Where a search from the keyboard opens: at the ticker on the Chart, else at the Search button. */
+const searchSpot = () => document.querySelector("button.ticker") ?? document.querySelector(".search-btn");
+
 export function App() {
   const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
-  const [palette, setPalette] = useState<string | null>(null); // the search's first letters; null: closed
+  const [palette, setPalette] = useState<{ text: string; anchor: Element | null } | null>(null); // null: closed
   const [version, setVersion] = useState(0);
   const sync = useSync();
 
@@ -83,7 +86,7 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setPalette((p) => (p === null ? "" : null));
+        setPalette((p) => (p === null ? { text: "", anchor: searchSpot() } : null));
         return;
       }
       if (typing(e) || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
@@ -91,14 +94,14 @@ export function App() {
       const own = OWN_KEYS[parseHash(window.location.hash).place] ?? "";
       if (e.key === "/") {
         e.preventDefault();
-        setPalette("");
+        setPalette({ text: "", anchor: searchSpot() });
       } else if (/^[a-z]$/i.test(e.key) && !own.includes(e.key.toLowerCase())) {
         e.preventDefault();
-        setPalette(e.key.toUpperCase());
+        setPalette({ text: e.key.toUpperCase(), anchor: searchSpot() });
       }
     };
     const refresh = () => setVersion((v) => v + 1);
-    const search = () => setPalette("");
+    const search = () => setPalette({ text: "", anchor: searchSpot() });
     window.addEventListener("keydown", onKey);
     window.addEventListener("trading-os:refresh", refresh);
     window.addEventListener("trading-os:search", search);
@@ -115,7 +118,7 @@ export function App() {
 
   return (
     <div className="shell">
-      <TopBar place={route.place} sync={sync} onSearch={() => setPalette("")} />
+      <TopBar place={route.place} sync={sync} onSearch={() => setPalette({ text: "", anchor: document.querySelector(".search-btn") })} />
       <main
         className={`place${["chart", "screener", "watchlists"].includes(route.place) ? " wide" : ""}${route.place === "journal" && route.tab === "notes" ? " notebook" : ""}`}
         key={version}
@@ -126,7 +129,8 @@ export function App() {
       <MobileNav place={route.place} />
       {palette !== null && (
         <CommandPalette
-          initial={palette}
+          initial={palette.text}
+          anchor={palette.anchor}
           onClose={() => setPalette(null)}
           onPull={sync.pullNow}
           onPush={sync.pushNow}
