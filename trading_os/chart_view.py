@@ -36,6 +36,7 @@ from trading_os import (
     remote_data,
 )
 from trading_os import chart_series as ichart  # the plotly-free chart helpers
+from trading_os.memo import Memo, versions
 
 SPANS = {"3M": 63, "6M": 126, "1Y": 252, "2Y": 504, "All": None}
 # The Chart page's lines (Streamlit's OVERLAYS) as the chart series' names
@@ -88,6 +89,23 @@ def bars(data_dir: Path, ticker: str, period: str = "2y", live: bool = True) -> 
     out = table.to_pandas()
     out["session_date"] = pd.to_datetime(out["session_date"]).dt.date
     return out.drop_duplicates("session_date").sort_values("session_date")
+
+
+_hits = Memo(keep=3)
+
+
+def hits_kept(data_dir: Path, period: str = "2y") -> pd.DataFrame:
+    """`all_hits`, kept until a build is added or changed (about 0.7 s to read). Shared: take a
+    stock's rows with `hits_for`, don't change it."""
+    data = Path(data_dir) / "data"
+    if period == "10y":
+        files = sorted(release(data_dir, "history-10y", "*.parquet").glob("*.parquet"))
+    else:
+        builds = sorted(p for p in (data / "strategy_history").glob("*") if p.is_dir())
+        files = sorted(builds[-1].glob("*.parquet")) if builds else []
+        files += sorted((data / "ep_history").glob("ep_history_*.parquet"))[-1:]
+    key = (str(data), period, versions(files))
+    return _hits.get(key, lambda: all_hits(data_dir, period))
 
 
 def all_hits(data_dir: Path, period: str = "2y", strategy_history=None) -> pd.DataFrame:

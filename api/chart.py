@@ -131,7 +131,7 @@ def register(app: FastAPI, ctx: Context) -> None:
             elif kind == "eod":  # without today
                 frame = chart_view.bars(ctx.root(), ticker, period, live=False)
             else:
-                frame = chart_view.hits_for(chart_view.all_hits(ctx.root(), period), ticker)
+                frame = chart_view.hits_for(chart_view.hits_kept(ctx.root(), period), ticker)
             found = (time.monotonic(), frame)
             kept.pop(key, None)
             kept[key] = found
@@ -204,12 +204,12 @@ def register(app: FastAPI, ctx: Context) -> None:
             past = (
                 replay_frame("hits", t, period)
                 if again
-                else (chart_view.hits_for(chart_view.all_hits(ctx.root(), period), t))
+                else (chart_view.hits_for(chart_view.hits_kept(ctx.root(), period), t))
             )
             bench = live_daily("QQQ", period, True)[0] if with_bench else None
         else:
             daily = chart_view.bars(ctx.root(), t, period)
-            past = chart_view.hits_for(chart_view.all_hits(ctx.root(), period), t)
+            past = chart_view.hits_for(chart_view.hits_kept(ctx.root(), period), t)
             bench = chart_view.bars(ctx.root(), "QQQ", period) if with_bench else None
         my_fills = chart_view.fills_for(ctx.root(), t) if fills else None
         if until:

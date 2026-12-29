@@ -53,3 +53,47 @@ def test_clear_and_size(tmp_path):
     assert rd.size(tmp_path) == 4
     rd.clear(tmp_path)
     assert rd.size(tmp_path) == 0
+
+
+def test_an_old_list_is_answered_at_once_and_asked_for_again_behind(monkeypatch):
+    import threading
+    import time
+
+    asked, go = [], threading.Event()
+
+    def ask(repo, tag):
+        asked.append(tag)
+        go.wait(5)
+        return [{"name": "new"}]
+
+    monkeypatch.setattr(rd, "_ask", ask)
+    monkeypatch.setattr(rd, "_listings", {("r", "t"): (time.time() - 700, [{"name": "old"}])})
+    assert rd.assets("r", "t") == [{"name": "old"}]
+    assert rd.assets("r", "t") == [{"name": "old"}]  # still asking: not a second time
+    go.set()
+    for _ in range(100):
+        if not rd._asking:
+            break
+        time.sleep(0.02)
+    assert rd.assets("r", "t") == [{"name": "new"}] and asked == ["t"]
+    # More than an hour old (this morning's first look): it waits for the new list
+    rd._listings[("r", "t")] = (time.time() - 4000, [{"name": "old"}])
+    assert rd.assets("r", "t") == [{"name": "new"}]
+
+
+def test_several_at_once_ask_for_the_list_once(monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    asked = []
+
+    def ask(repo, tag):
+        time.sleep(0.05)
+        asked.append(tag)
+        return [{"name": "a"}]
+
+    monkeypatch.setattr(rd, "_ask", ask)
+    monkeypatch.setattr(rd, "_listings", {})
+    with ThreadPoolExecutor(8) as pool:
+        got = list(pool.map(lambda _: rd.assets("r", "once"), range(8)))
+    assert got == [[{"name": "a"}]] * 8 and asked == ["once"]

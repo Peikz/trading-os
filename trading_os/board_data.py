@@ -16,6 +16,7 @@ from typing import Any
 import pandas as pd
 
 from trading_os import breadth, funds13f, heat, ibd, notify, sales_note, volume_build
+from trading_os.memo import Memo, versions
 
 BAR_COLUMNS = ["session_date", "open", "high", "low", "close", "volume"]
 
@@ -41,6 +42,34 @@ def exchanges_of(universe_path: str | Path) -> dict[str, str]:
     if "exchange" not in uni:
         return {}
     return dict(zip(uni["ticker"], uni["exchange"], strict=True))
+
+
+_collected = Memo(keep=48)
+
+
+def collect_kept(
+    runs,
+    cfg,
+    scan_frames: Callable[[str], dict],
+    exchanges=None,
+    everything: bool = False,
+    lookup=None,
+) -> pd.DataFrame:
+    """`collect`, kept until one of its files or the settings change; a copy each time."""
+    key = kept_key(runs, cfg, exchanges, everything, runs if lookup is None else lookup)
+    found = _collected.get(
+        key, lambda: collect(runs, cfg, scan_frames, exchanges, everything, lookup)
+    )
+    return found.copy()
+
+
+def kept_key(runs, cfg, exchanges, everything: bool, lookup) -> tuple:
+    """Everything `collect` depends on: the runs' files, the newest universe file of `lookup`
+    and which scans the settings push."""
+    newest = next((r for r in lookup if r.universe.exists()), None)
+    files = [r.candidates for r in runs] + ([newest.universe] if newest is not None else [])
+    pushed = tuple((name, scan.action) for name, scan in cfg.scans.items())
+    return (tuple(runs), versions(files), pushed, exchanges is not None, everything)
 
 
 def collect(
@@ -380,9 +409,9 @@ def _session_today(now: dt.datetime | None = None) -> dt.date | None:
     """Today's session date in New York once it has opened (09:30), else None (weekend,
     holiday, before the open)."""
     from trading_os import clock
-    from trading_os.config import load_config
+    from trading_os.config import current
 
-    schedule = load_config().schedule
+    schedule = current().schedule
     ny = clock.ny_time(schedule, now or dt.datetime.now(dt.UTC))
     if not clock.is_session(schedule, ny.date()) or ny.time() < dt.time(9, 30):
         return None

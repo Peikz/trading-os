@@ -27,6 +27,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from trading_os.memo import Memo, version
+
 DIST_DROP_PCT = 0.2
 DIST_WINDOW = 25
 CORRECTION_DIST = 6
@@ -65,6 +67,9 @@ def states(spy: pd.DataFrame) -> pd.DataFrame:
     return s.assign(dist=dist, dist_count=out_count, state=out_state)
 
 
+_rows = Memo(keep=1500)  # one per stored session
+
+
 def spy_daily(
     data_dir: Path, upto: dt.date, today: Mapping[str, Any] | None = None
 ) -> pd.DataFrame:
@@ -79,7 +84,11 @@ def spy_daily(
     for path in sorted((data_dir / "data" / "breadth").glob("*/*_eod.parquet")):
         day = dt.date.fromisoformat(path.name[:10])
         if last_seed < day <= upto:
-            rows.append(pd.read_parquet(path).iloc[0].to_dict())
+            kept = _rows.get(
+                (str(path), version(path)),
+                lambda path=path: pd.read_parquet(path).iloc[0].to_dict(),
+            )
+            rows.append(kept)
     if today is not None:
         rows.append(dict(today))
     stored = pd.DataFrame(

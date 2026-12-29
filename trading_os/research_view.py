@@ -703,7 +703,7 @@ def live_grades(data_dir: Path, bars_of) -> dict[str, Any] | None:
     """Live A+ / A / B signals by their study plan, next to the study; your trades against
     the plan of the signal they came from. None when there are no live graded signals.
     `bars_of(ticker)`: its daily bars."""
-    cands = outcomes.load_candidates(data_dir)
+    cands = outcomes.candidates_kept(data_dir)
     graded = cands[cands["grade"].isin(live_tracking.LIVE_GRADES)] if "grade" in cands else cands
     monthly = sorted((Path(data_dir) / "docs" / "live-tracking").glob("*.md"))
     newest = monthly[-1].stem if monthly else None
@@ -728,7 +728,7 @@ def live_grades(data_dir: Path, bars_of) -> dict[str, Any] | None:
 def outcome_stats(data_dir: Path, minimum: int) -> tuple[pd.DataFrame, int]:
     """Outcome statistics of the live signals per scan, and how many outcomes there are."""
     found = stats.load_outcomes(data_dir)
-    return stats.summarize(outcomes.load_candidates(data_dir), found, minimum), len(found)
+    return stats.summarize(outcomes.candidates_kept(data_dir), found, minimum), len(found)
 
 
 def graded_signals(data_dir: Path) -> pd.DataFrame:
@@ -737,7 +737,7 @@ def graded_signals(data_dir: Path) -> pd.DataFrame:
     graded = notes[notes["kind"] == "signal"]
     if graded.empty:
         return graded
-    cands = outcomes.load_candidates(data_dir)
+    cands = outcomes.candidates_kept(data_dir)
     found = stats.load_outcomes(data_dir)
     keep = ["signal_id", "session_date", "scan", "ticker", "tier"]
     view = graded.merge(

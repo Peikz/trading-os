@@ -13,6 +13,7 @@ from typing import Any
 import pandas as pd
 
 from trading_os import board_data, clock, dashboard
+from trading_os.memo import Memo
 
 # The slots the board reads (`board_data.collect`), in the order they run during the day
 SLOTS = ("pm", "am", "mid", "eod", "ah")
@@ -67,7 +68,7 @@ def collect_run(
 ) -> pd.DataFrame:
     """One run's pushed alert-tier hits as the board reads them (`board_data.collect`), with the
     sector and exchange taken from the newest snapshot among `lookup`."""
-    return board_data.collect(
+    return board_data.collect_kept(
         [run], cfg, scan_frames, exchanges, everything=everything, lookup=lookup
     )
 
@@ -90,6 +91,9 @@ def union(
     return both.reset_index(drop=True)
 
 
+_merged = Memo(keep=48)
+
+
 def hits(
     run_id: str | None,
     found: list[dashboard.Run],
@@ -106,11 +110,17 @@ def hits(
         if one is None:
             return None
         picked = [one]
-    frames = [(r, collect_run(r, found, cfg, scan_frames, exchanges, everything)) for r in picked]
-    out = union(frames, everything)
-    if out.empty and not frames:
+    if not picked:
         return pd.DataFrame()
-    return out
+
+    def merged() -> pd.DataFrame:
+        return union(
+            [(r, collect_run(r, found, cfg, scan_frames, exchanges, everything)) for r in picked],
+            everything,
+        )
+
+    key = board_data.kept_key(picked, cfg, exchanges, everything, found)
+    return _merged.get(key, merged).copy()
 
 
 def summary(

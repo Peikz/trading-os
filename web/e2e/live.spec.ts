@@ -54,8 +54,10 @@ test("minute bars take drawings, which stay while the bars move and stay off the
   const line = page.locator('.drawings g[data-tool="line"]');
   await expect(line).toHaveCount(1);
   await page.keyboard.press("Escape");
-  const saved = await (await page.request.get(`/api/chart/${T}/drawings`)).json();
-  expect(saved[0].points[0].time).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/);
+  // The line is on the screen before the server has it: wait for the save
+  const saved = async () => (await page.request.get(`/api/chart/${T}/drawings`)).json();
+  await expect.poll(async () => (await saved()).length).toBe(1);
+  expect((await saved())[0].points[0].time).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/);
   await page.screenshot({ path: "test-results/live-5m.png" });
 
   await page.getByRole("button", { name: "Price alert (click a price)" }).click();

@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -25,8 +26,13 @@ CACHE = (
 LIMIT_BYTES = int(1.5 * 1024**3)  # the least recently used files go past this
 
 
+_repos: dict[str, str] = {}
+
+
 def repo_of(data_dir: Path) -> str:
-    """owner/name of the data repo, from its git remote."""
+    """owner/name of the data repo, from its git remote (asked once per folder)."""
+    if str(data_dir) in _repos:
+        return _repos[str(data_dir)]
     done = subprocess.run(
         ["git", "-C", str(data_dir), "remote", "get-url", "origin"],
         capture_output=True,
@@ -34,7 +40,10 @@ def repo_of(data_dir: Path) -> str:
         check=False,
     )
     url = done.stdout.strip().removesuffix(".git")
-    return url.split("github.com/")[-1].split("github.com:")[-1]
+    repo = url.split("github.com/")[-1].split("github.com:")[-1]
+    if repo:
+        _repos[str(data_dir)] = repo
+    return repo
 
 
 def _gh(args: list[str], timeout: int = 1800) -> subprocess.CompletedProcess:
@@ -45,15 +54,54 @@ _listings: dict[tuple[str, str], tuple[float, list[dict]]] = {}
 
 
 def assets(repo: str, tag: str, max_age: float = 600) -> list[dict]:
-    """The release's files (name, size), cached for `max_age` seconds."""
+    """The release's files (name, size), cached for `max_age` seconds. Up to an hour old it is
+    still answered from the cache, and asked for again in the background: asking takes 1-2 s and
+    a chart was waiting for it."""
     key = (repo, tag)
     stamp, found = _listings.get(key, (0.0, []))
-    if time.time() - stamp < max_age and found:
+    age = time.time() - stamp
+    if found and age < max_age:
         return found
+    if found and age < STALE_S and max_age > 0:
+        with _asking_lock:
+            start = key not in _asking
+            _asking.add(key)
+        if start:
+            threading.Thread(target=_ask_again, args=(repo, tag), daemon=True).start()
+        return found
+    with _asking_lock:
+        one = _first.setdefault(key, threading.Lock())
+    with one:  # several at once (the Screener's small charts): one asks, the others wait for it
+        since, now = _listings.get(key, (0.0, []))
+        if now and since != stamp:
+            return now
+        found = _ask(repo, tag) or []
+        _listings[key] = (time.time(), found)
+        return found
+
+
+STALE_S = 3600
+_asking: set[tuple[str, str]] = set()
+_asking_lock = threading.Lock()
+_first: dict[tuple[str, str], threading.Lock] = {}
+
+
+def _ask(repo: str, tag: str) -> list[dict] | None:
     done = _gh(["release", "view", tag, "-R", repo, "--json", "assets"], timeout=60)
-    found = json.loads(done.stdout).get("assets", []) if done.returncode == 0 else []
-    _listings[key] = (time.time(), found)
-    return found
+    return json.loads(done.stdout).get("assets", []) if done.returncode == 0 else None
+
+
+def _ask_again(repo: str, tag: str) -> None:
+    """In the background; without an answer the old list stays and is asked for again."""
+    try:
+        found = _ask(repo, tag)
+        if found:
+            _listings[(repo, tag)] = (time.time(), found)
+    except Exception:  # noqa: BLE001 - offline: the next request tries again
+        pass
+    finally:
+        with _asking_lock:
+            _asking.discard((repo, tag))
 
 
 def names(repo: str, tag: str, pattern: str = "*") -> list[str]:
@@ -87,7 +135,8 @@ def fetch(repo: str, tag: str, pattern: str, cache: Path = CACHE) -> list[Path]:
     now = time.time()
     for p in paths:  # used just now: the last to be pruned
         os.utime(p, (now, now))
-    prune(cache)
+    if missing:  # the cache only grows by a download
+        prune(cache)
     return paths
 
 
