@@ -21,7 +21,7 @@ import pandas as pd
 
 from trading_os import clock, gitlock, watchlists
 from trading_os import conviction as conviction_of
-from trading_os.memo import Memo, version
+from trading_os.memo import Memo, version, versions
 from trading_os.store import PARQUET_OPTIONS
 
 # Latest in the day first.
@@ -164,16 +164,29 @@ def chart_for(run: Run, scan: str, ticker: str) -> Path | None:
 
 
 def breadth_history(data_dir: Path) -> pd.DataFrame:
+    """Every session's breadth row, oldest first; kept until a file changes, a copy each time."""
     files = sorted((Path(data_dir) / "data" / "breadth").glob("*/*.parquet"))
     if not files:
         return pd.DataFrame()
-    frame = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
-    frame["session_date"] = pd.to_datetime(frame["session_date"]).dt.date
-    return frame.sort_values("session_date").reset_index(drop=True)
+
+    def read() -> pd.DataFrame:
+        frame = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+        frame["session_date"] = pd.to_datetime(frame["session_date"]).dt.date
+        return frame.sort_values("session_date").reset_index(drop=True)
+
+    return _small_files.get(("breadth", versions(files)), read).copy()
 
 
 def watchlist_state(data_dir: Path) -> pd.DataFrame:
-    return watchlists.current(watchlists.load_events(data_dir))
+    """The jobs' lists as they are now; kept until a file changes, a copy each time."""
+    files = sorted((Path(data_dir) / "data" / "watchlists").glob("*/*.parquet"))
+    return _small_files.get(
+        ("watchlists", str(data_dir), versions(files)),
+        lambda: watchlists.current(watchlists.load_events(data_dir)),
+    ).copy()
+
+
+_small_files = Memo(keep=8)  # one small file per session: reading them all took half a second
 
 
 def latest_journal(data_dir: Path) -> pd.DataFrame:

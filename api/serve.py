@@ -49,7 +49,8 @@ def make_app(data: Path, dist: Path = DIST):
     return app
 
 
-# What the first page asks for: read once at the start, so that page does not wait for it
+# What the first page asks for, then the pages with the most files behind them: read once at the
+# start, so that no page waits for it
 WARM = (
     "symbols",
     "chart-lists",
@@ -58,6 +59,8 @@ WARM = (
     "chart/QQQ",
     "chart/QQQ/earnings",
     "chart/QQQ/quarters",
+    "market/page",
+    "scan-watchlists",
 )
 
 
@@ -73,6 +76,31 @@ def warm(port: int, wait_s: float = 30) -> None:
     for path in WARM:
         with contextlib.suppress(OSError):
             urllib.request.urlopen(base + path, timeout=60).close()
+
+
+PRICES_EVERY_S = 600
+
+
+def load_prices(data: Path) -> int:
+    """Download the newest daily price files the cache lacks, one after the other (120 MB when all
+    are new, each morning). Without this the first look at a list waits for them. How many letters
+    were looked at."""
+    from trading_os import board_data, remote_data
+    from trading_os.bars_pack import PREFIX
+
+    names = remote_data.names(remote_data.repo_of(data), "bars-2y", f"{PREFIX}*.parquet")
+    letters = sorted({n.removesuffix(".parquet").rsplit("_", 1)[-1] or "_" for n in names})
+    for letter in letters:
+        board_data.bars_file(data, letter)
+    return len(letters)
+
+
+def keep_prices(data: Path, every_s: float = PRICES_EVERY_S) -> None:
+    """`load_prices` now and again, for as long as the dashboard runs."""
+    while True:
+        with contextlib.suppress(Exception):  # offline or gh missing: the next round tries again
+            load_prices(data)
+        time.sleep(every_s)
 
 
 def main() -> None:
@@ -92,6 +120,7 @@ def main() -> None:
         )
     print(f"Trading OS on http://127.0.0.1:{args.port}  (data: {data})")
     threading.Thread(target=warm, args=(args.port,), daemon=True).start()
+    threading.Thread(target=keep_prices, args=(data,), daemon=True).start()
     uvicorn.run(make_app(data), host="127.0.0.1", port=args.port, log_level="warning")
 
 

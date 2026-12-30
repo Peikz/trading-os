@@ -29,3 +29,20 @@ def test_the_app_is_asked_for_each_time_and_its_files_are_kept(client):
 
 def test_warming_up_never_fails_without_a_server():
     serve.warm(9, wait_s=0.1)  # nothing listens there
+
+
+def test_every_letters_price_file_is_loaded_ahead(tmp_path, monkeypatch):
+    from trading_os import board_data, remote_data
+
+    names = [
+        "bars_2y_2026-01-05_A.parquet",
+        "bars_2y_2026-01-06_A.parquet",
+        "bars_2y_2026-01-06_T.parquet",
+        "bars_2y_2026-01-06__.parquet",
+    ]
+    monkeypatch.setattr(remote_data, "repo_of", lambda data: "me/data")
+    monkeypatch.setattr(remote_data, "names", lambda repo, tag, pattern: names)
+    asked = []
+    monkeypatch.setattr(board_data, "bars_file", lambda data, ticker: asked.append(ticker))
+    assert serve.load_prices(tmp_path) == 3
+    assert asked == ["A", "T", "_"]

@@ -48,7 +48,9 @@ test("start on a day, step, play, and stop; today's numbers are put away", async
 
   await bar(page).getByRole("button", { name: "5×" }).click();
   await bar(page).getByRole("button", { name: "Play", exact: true }).click();
-  await expect(day(page)).toHaveText(named(candles[at + 4].time));
+  // Five days a second: the day may have passed by the time we look
+  const days = candles.map((c) => named(c.time));
+  await expect.poll(async () => days.indexOf(await day(page).innerText())).toBeGreaterThanOrEqual(at + 4);
   await bar(page).getByRole("button", { name: "Pause" }).click();
   await expect(bar(page).getByRole("button", { name: "Play", exact: true })).toBeVisible();
   // Nothing after the day shown (and the day to ask for next) ever came to the browser
