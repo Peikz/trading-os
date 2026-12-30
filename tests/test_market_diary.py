@@ -339,3 +339,14 @@ def test_backfill_range_writes_each_session_once(data_dir, monkeypatch):
     ]
     df = pd.read_parquet(files[0])
     assert meta(df, "news_backfilled") == 1
+
+
+def test_a_date_in_the_breadth_row_is_kept_as_text(data_dir):
+    """29 Dec 2026: zweig_until, a date, stopped the whole diary."""
+    path = data_dir / "data" / "breadth" / "2026"
+    path.mkdir(parents=True, exist_ok=True)
+    row = {"session_date": DAY, "slot": "eod", "zweig_until": dt.date(2026, 11, 30), "up4": 140}
+    pd.DataFrame([row]).to_parquet(path / f"{DAY.isoformat()}_eod.parquet")
+    df = build(data_dir).set_index(["kind", "key"])
+    assert df.loc[("breadth", "zweig_until"), "text"] == "2026-11-30"
+    assert df.loc[("breadth", "up4"), "value"] == 140
