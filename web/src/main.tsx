@@ -13,3 +13,10 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </StrictMode>,
 );
+
+// The "can't be reached" page (public/sw.js). Browsers allow it on localhost and https only.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {}); // without it: the browser's own page
+  });
+}

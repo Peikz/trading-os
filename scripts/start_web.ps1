@@ -4,9 +4,10 @@
 # Run from anywhere:  powershell -ExecutionPolicy Bypass -File scripts\start_web.ps1
 # The data repo is env TRADING_OS_DATA, else ..\trading-os-data next to this checkout.
 
+param([int]$Port = 8600)
+
 $repo = Split-Path $PSScriptRoot -Parent
 $web = Join-Path $repo "web"
-$port = 8600
 Set-Location $repo
 
 # Rebuild when the app is missing or a source file is newer than the build
@@ -41,3 +42,4 @@ foreach ($name in "ALPACA_API_KEY_ID", "ALPACA_API_SECRET_KEY") {
 
 Write-Host "Trading OS (React) on http://localhost:$port"
 uv run --group api python -m api.serve --port $port
+exit $LASTEXITCODE

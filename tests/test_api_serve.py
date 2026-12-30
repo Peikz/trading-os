@@ -46,3 +46,18 @@ def test_every_letters_price_file_is_loaded_ahead(tmp_path, monkeypatch):
     monkeypatch.setattr(board_data, "bars_file", lambda data, ticker: asked.append(ticker))
     assert serve.load_prices(tmp_path) == 3
     assert asked == ["A", "T", "_"]
+
+
+def test_the_app_can_be_installed(tmp_path):
+    """The manifest has its own type (Windows does not know it), and the browser asks for it and
+    for the service worker each time."""
+    (tmp_path / "data").mkdir()
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<p>app</p>")
+    (dist / "manifest.webmanifest").write_text("{}")
+    (dist / "sw.js").write_text("// worker")
+    client = TestClient(serve.make_app(tmp_path, dist))
+    manifest = client.get("/manifest.webmanifest")
+    assert manifest.headers["content-type"].startswith("application/manifest+json")
+    assert client.get("/sw.js").headers["cache-control"] == "no-cache"

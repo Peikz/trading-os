@@ -452,7 +452,18 @@ theme.
 
 ## 12. Phone access
 
-The dashboard runs on your PC (`scripts\start_dashboard.ps1`, or http://localhost:8501).
+The dashboard is an app on your PC (30 Dec 2026). *Start Trading OS* on the desktop opens it in its
+own window. It runs in the background from the moment you log in to Windows, without a window you
+can close by accident, and starts again by itself when it stops; *Stop Trading OS* ends it. What it
+did is in `.trading-os\dashboard-8600.log` in your user folder. Setting up a PC, once:
+`powershell -ExecutionPolicy Bypass -File scripts\install_app.ps1`.
+
+On the iPhone: open the Tailscale link in Safari, then *Share → Add to Home Screen*. It gets its own
+icon and the whole screen. It only works while the PC is on and Tailscale is connected. The page that
+says so when the PC does not answer needs a secure link: turn on *HTTPS Certificates* in Tailscale's
+admin page (DNS), run `tailscale serve --bg --https=443 8600`, and add the `https://` link to the
+home screen instead. Tailscale then writes the PC's network name in the public list of certificates;
+the dashboard itself stays reachable only from your own devices.
 With Tailscale on the PC and the phone (same account), it is shared only with your own devices
 at `http://<pc-name>.<tailnet>.ts.net`. Open the Tailscale app, switch it on, then open that
 address in Safari (Share → Add to Home Screen for one tap). The PC has to be on.
@@ -473,7 +484,7 @@ top sums up QQQ light, heat and IBD in one word (click it for the three reasons)
 right is System health in one glance. Keys on Today: arrow keys flip, W watches, N writes a
 note; Ctrl+K searches.
 
-After the code or `config/scans.yaml` changes, restart the dashboard (Ctrl-C in its terminal, then `scripts\start_dashboard.ps1` again). A running dashboard reloads its own page but keeps the older `trading_os` code it started with, so new config keys can stop it with an error such as `unknown slot`.
+After the code or `config/scans.yaml` changes, restart the dashboard (*Stop Trading OS*, then *Start Trading OS*). A running dashboard reloads its own page but keeps the older `trading_os` code it started with, so new config keys can stop it with an error such as `unknown slot`.
 
 ## 13. Glossary
 

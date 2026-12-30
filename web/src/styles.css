@@ -192,7 +192,7 @@ button.on { background: var(--accent-tint); border-color: var(--accent); color: 
 .pills .sep { width: 8px; flex: none; }
 
 /* The shell */
-.shell { min-height: 100vh; display: flex; flex-direction: column; }
+.shell { min-height: 100vh; display: flex; flex-direction: column; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 .top {
   position: sticky;
   top: 0;
