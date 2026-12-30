@@ -281,7 +281,12 @@ GRADING_QUALITY_OPTIONAL_KEYS = {"pace_b"}
 # an EP-Day/EP9M in the `days` before (`_earlier`) -> that grade, same size; study [trades,
 # win %, R] per side (EP / EP9M, Emil 10 Nov 2026)
 W10_SIDES = ("under_earlier", "under", "over_earlier", "over")
-GRADING_QUALITY_OPTIONAL_KEYS = GRADING_QUALITY_OPTIONAL_KEYS | {"under_w40", "w10_earlier"}
+# gainers_off: the grade of a graded stock not on the 1-month gainers list (MA-surf, 30 Dec 2026)
+GRADING_QUALITY_OPTIONAL_KEYS = GRADING_QUALITY_OPTIONAL_KEYS | {
+    "under_w40",
+    "w10_earlier",
+    "gainers_off",
+}
 GRADING_QUALITY_OWN_PLAN_KEYS = {"parts", "grades", "live_scans", "entries", "stop", "exit"}
 QUALITY_OWN_PLAN = {"stop": {"order", "signal_low"}, "exit": {"trail_ma20", "hold_21"}}
 CONDITION_TESTS = {"equals", "min", "max", "above", "below"}
@@ -653,6 +658,9 @@ def _check_grading(raw: Any) -> None:
             _check_keys(f"grading.quality.{name}.under_w40", up, {"grade", "label", "mult"})
             if up["grade"] not in {g for _, g in rule["grades"]} or not float(up["mult"]) > 0:
                 raise ConfigError(f"grading.quality.{name}.under_w40: one of its grades, mult > 0")
+        off = rule.get("gainers_off")
+        if off is not None and off not in raw["risk_mult"]:
+            raise ConfigError(f"grading.quality.{name}.gainers_off: a known grade")
         w10 = rule.get("w10_earlier")
         if w10 is not None:
             where = f"grading.quality.{name}.w10_earlier"

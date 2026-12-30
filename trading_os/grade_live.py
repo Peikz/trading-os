@@ -31,7 +31,7 @@ from typing import Any
 
 import pandas as pd
 
-from trading_os import clock, grader, history, press, second_signal, sizing
+from trading_os import clock, gainers_mark, grader, history, press, second_signal, sizing
 from trading_os import history_metrics as hm
 
 FEATURE_SESSIONS = 260  # the 52-week high before the signal (quality counts)
@@ -334,8 +334,21 @@ def grade_hits(
                 why = f"{why}; {more}"
                 if label not in ("A+++", "A++", "A+"):
                     risk_mult = float(grading["risk_mult"].get(label, 0.0))
+        off = rule.get("gainers_off")  # MA-surf not on the 1-month gainers list -> C (30 Dec 2026)
+        before = {}
+        if off:
+            before = {gainers_mark.BEFORE: label}
+            marked = rec.get("gainers_1m")
+            if label == "C":
+                pass
+            elif marked is None or pd.isna(marked):  # bars missing: the grade stays, and says so
+                why = f"{why}; 1-month gainers list not known"
+            elif not marked:
+                label, risk_mult = off, float(grading["risk_mult"].get(off, 0.0))
+                why = f"{why}; not on the 1-month gainers list: {off}"
         rows.append(
             {
+                **before,
                 "grade": label,
                 "grade_strategy": name,
                 "grade_score": g.score,

@@ -24,6 +24,7 @@ from trading_os import (
     context,
     enrich,
     epstudy,
+    gainers_mark,
     heat,
     history,
     ibd,
@@ -215,11 +216,12 @@ def run(slot: str, label: str, args: argparse.Namespace) -> int:
             extras["watchlists"] = events
         status(f"Watchlists: {len(events)} events")
     results = _with_sizing(results, args.data_dir, cfg)
+    results = _with_gainers_mark(results, args.data_dir, cfg, session, slot, df)
     results = _with_grades(results, args.data_dir, cfg, session, slot, extras, df)
+    results = gainers_mark.with_notes(results)
     results = _with_short_interest(results, args.data_dir, cfg, session)
     results = _with_float(results)
     results = _with_sales_note(results)
-    results = _with_gainers_mark(results, args.data_dir, cfg, session, slot, df)
     results = _with_second_opinion(results, args.data_dir, cfg, session, slot, df, extras)
     results = _with_zweig(results, args.data_dir, session, slot, extras)
     results = _with_heat_tags(results, args.data_dir, session)
@@ -584,7 +586,7 @@ def _with_second_opinion(
 ) -> dict:
     """Take or skip on the hits of our setups (`second_opinion`, holdout H14). A note only: a
     problem leaves the columns out."""
-    from trading_os import gainers_mark, second_opinion
+    from trading_os import second_opinion
 
     if not any(len(results.get(s, ())) for s in second_opinion.SCANS):
         return results
@@ -605,10 +607,8 @@ def _with_second_opinion(
 
 
 def _with_gainers_mark(results: dict, data_dir: Path, cfg, session, slot: str, df) -> dict:
-    """The 1-month gainers mark on the hits of our setups (`gainers_mark`, holdout H12). A note
-    only: a problem leaves the column out."""
-    from trading_os import gainers_mark
-
+    """The 1-month gainers mark on the hits of our setups (`gainers_mark`, holdout H12), before
+    the grades: MA-surf's needs it. A problem leaves the column out."""
     if not any(len(results.get(s, ())) for s in gainers_mark.SCANS):
         return results
     try:

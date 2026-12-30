@@ -559,6 +559,12 @@ grading:                                    # Study grades (Emil, 20 Oct 2026; S
                                             # the package's return in both periods. Missing
                                             # fundamentals count as no. Its own plan: buy-stop
                                             # at the pivot, order stop, MA 20 trail.
+      gainers_off: "C"                      # an A not on the 1-month gainers list in the last
+                                            # 63 sessions -> C (Emil, 30 Dec 2026). A trade 2016-
+                                            # 26: on it +0.56 / +0.91R (98 / 78), off it -0.21 /
+                                            # -0.09R (139 / 154), read afterwards (data repo docs/
+                                            # research/2026-12-30-c484-ma-surf-variations.md).
+                                            # List not known (bars missing): stays A and says so
   costs:                                    # Saxo lowest tier, USD account; cost in R = % / stop %
     commission_pct: 0.08                    # per order
     slip_by_dvol: [[50000000, 0.05], [10000000, 0.10], [2000000, 0.25], [0, 0.50]]

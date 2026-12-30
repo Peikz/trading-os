@@ -159,7 +159,7 @@ def best_first(hits: pd.DataFrame) -> pd.DataFrame:
 # The plan of a scan pushed without a grade (`push_ungraded`): the study's entry and exit.
 UNGRADED_PLANS = {
     "ma_surf": [  # graded since 23 Oct 2026 (Emil): A with SPY over its 200-day
-        "A with SPY over its 200-day, else C · from 10:00 NY (16:00 CPH)",
+        "A: SPY over 200-day, 1-month gainer, fundamentals · from 10:00 NY (16:00 CPH)",
         "over the pivot: buy · under it: buy-stop at the pivot",
         "out on a close under the 20-day MA",
     ],
