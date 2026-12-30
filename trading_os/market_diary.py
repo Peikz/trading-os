@@ -443,6 +443,8 @@ def build_diary(
                 continue
             if isinstance(val, str):
                 rows.append({"kind": "breadth", "key": key, "text": val})
+            elif isinstance(val, dt.date) and _known(val):  # a deadline such as zweig_until
+                rows.append({"kind": "breadth", "key": key, "text": str(val)[:10]})
             elif _known(val):
                 rows.append({"kind": "breadth", "key": key, "value": float(val)})
         vix_close = brow.get("vix_close")
