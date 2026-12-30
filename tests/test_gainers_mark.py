@@ -107,9 +107,24 @@ def test_attach_reads_the_evening_before_the_buy(monkeypatch, tmp_path):
     )  # fmt: skip
     assert asked == [(before, False), (day, True)]  # the EP: yesterday; bought tomorrow: today
     assert list(out["ep_am"]["gainers_1m"]) == [True, False]
+    assert "gainers_note" not in out["ep_am"]  # the notes come after the grades
+    out = gainers_mark.with_notes(out)
     assert out["ep_am"]["gainers_note"].iloc[0].startswith("🏆")
     assert out["ep_am"]["gainers_note"].isna().iloc[1]
     assert "gainers_1m" not in out["vcp"] and "gainers_1m" not in out["ep_ah"]
+
+
+def test_an_a_the_list_took_to_c_keeps_its_note():
+    hits = pd.DataFrame(
+        {
+            "ticker": ["X", "Z"],
+            "grade": ["C", "C"],
+            "grade_before_gainers": ["A", "C"],
+            "gainers_1m": pd.array([False, False], dtype="boolean"),
+        }
+    )
+    notes = gainers_mark.with_notes({"ma_surf": hits})["ma_surf"]["gainers_note"]
+    assert notes.iloc[0].startswith("▫️ 1-month gainers: no") and pd.isna(notes.iloc[1])
 
 
 def test_lists_from_stored_bars(tmp_path):
