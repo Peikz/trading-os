@@ -40,6 +40,8 @@ def make_app(data: Path, dist: Path = DIST):
             out.headers["Cache-Control"] = (
                 "public, max-age=31536000, immutable" if built else "no-cache"
             )
+            if Path(full_path).suffix == ".webmanifest":  # Windows does not know the type
+                out.headers["Content-Type"] = "application/manifest+json"
             return out
 
     app = create_app(data)

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Full bleed: iOS and Android cut the corners themselves. The candles stay in the middle 60 %. -->
+  <rect width="512" height="512" fill="#0b0d10"/>
+  <g stroke-linecap="round" stroke-width="14">
+    <path d="M160 236v150" stroke="#7d8794"/>
+    <path d="M256 186v164" stroke="#7d8794"/>
+    <path d="M352 118v190" stroke="#3fb950"/>
+  </g>
+  <rect x="132" y="272" width="56" height="82" rx="10" fill="#7d8794"/>
+  <rect x="228" y="222" width="56" height="92" rx="10" fill="#7d8794"/>
+  <rect x="324" y="152" width="56" height="116" rx="10" fill="#3fb950"/>
+</svg>

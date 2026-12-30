@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0d10" />
+    <title>Trading OS isn't running</title>
+    <style>
+      body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; background: #0b0d10; color: #e6e9ee; font: 16px/1.5 system-ui, sans-serif; }
+      main { max-width: 26rem; padding: 24px; }
+      h1 { font-size: 1.25rem; margin: 0 0 12px; }
+      li { margin: 6px 0; }
+      ul { padding-left: 1.2rem; color: #a8b0bb; }
+      button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 8px; background: #e6e9ee; color: #0b0d10; font: inherit; font-weight: 600; cursor: pointer; }
+      button:focus-visible { outline: 2px solid #4c8dff; outline-offset: 2px; }
+      p { color: #a8b0bb; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Trading OS can't be reached</h1>
+      <p>It runs on your PC, and the PC doesn't answer. Check that:</p>
+      <ul>
+        <li>the PC is on and not asleep</li>
+        <li>on the phone: Tailscale is connected</li>
+        <li>on the PC: <b>Start Trading OS</b> on the desktop was pressed</li>
+      </ul>
+      <button type="button" id="again">Try again</button>
+      <p role="status" id="note">This page opens the dashboard by itself when it answers.</p>
+    </main>
+    <script>
+      const open = () => location.reload();
+      document.getElementById("again").addEventListener("click", open);
+      setInterval(async () => {
+        try {
+          if ((await fetch("/api/health", { cache: "no-store" })).ok) open();
+        } catch {
+          /* still away */
+        }
+      }, 5000);
+    </script>
+  </body>
+</html>
