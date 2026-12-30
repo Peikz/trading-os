@@ -1,6 +1,7 @@
 // The API's shapes (api/main.py) and a small fetch helper. Every number is computed by the
 // Python package; the browser only shows it.
 import type { Drawing } from "./drawings/model";
+import { forget, forgetAfter, keep } from "./kept";
 import { manualRunsOn } from "./shell/prefs";
 
 export type Value = string | number | boolean | null;
@@ -1181,6 +1182,15 @@ export function onWrite(listener: WriteListener): () => void {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if ((init?.method ?? "GET").toUpperCase() === "GET") return keep(path, () => send<T>(path, init));
+  try {
+    return await send<T>(path, init);
+  } finally {
+    forgetAfter(path); // also after an error: it may have been stored
+  }
+}
+
+async function send<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? "GET").toUpperCase();
   const res = await fetch(path, {
     ...init,
@@ -1201,6 +1211,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(String(detail));
   }
   const out = (await res.json()) as T;
+  if (method !== "GET") forgetAfter(path); // before anyone who listens asks again
   if (method !== "GET" && !NOT_WRITES.some((r) => r.test(path))) {
     writeListeners.forEach((l) => l(path));
   }
@@ -1210,6 +1221,28 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const post = <T>(path: string, body: unknown, method = "POST") =>
   request<T>(path, { method, body: JSON.stringify(body) });
 const enc = encodeURIComponent;
+
+/** `again`: a repeat while the page is open, which the server answers from memory. */
+export function chartPath(ticker: string, q: ChartQuery, again = false): string {
+  const p = new URLSearchParams({
+    period: q.period,
+    timeframe: q.timeframe,
+    span: q.span,
+    lines: q.lines.join(","),
+    hits: String(q.hits),
+    fills: String(q.fills),
+    levels: String(q.levels),
+    anchors: q.anchors.join(","),
+    ...(q.formula ? { formula: q.formula } : {}),
+    ...(q.until ? { until: q.until } : { live_bar: "true" }),
+    ...(again ? { again: "true" } : {}),
+    ...(q.compare ? { compare: q.compare } : {}),
+    ...(q.ext === false ? { ext: "false" } : {}),
+    ...(q.day ? { day: q.day } : {}),
+  });
+  for (const x of q.panes ?? []) p.append("pane", x);
+  return `/api/chart/${enc(ticker)}?${p}`;
+}
 
 export const api = {
   today: (scope: Scope, tickers?: string[], screen?: string | null, wl?: string | null, run?: string | null) => {
@@ -1289,27 +1322,7 @@ export const api = {
     post<{ mark_id: string }>(`/api/chart/${enc(ticker)}/levels`, { price }),
   savedMarks: (ticker: string) => request<SavedMark[]>(`/api/chart/${enc(ticker)}/saved`),
   live: (tickers: string[]) => request<LiveQuotes>(`/api/live?t=${enc(tickers.join(","))}`),
-  /** `again`: a repeat while the page is open, which the server answers from memory. */
-  chart: (ticker: string, q: ChartQuery, again = false) => {
-    const p = new URLSearchParams({
-      period: q.period,
-      timeframe: q.timeframe,
-      span: q.span,
-      lines: q.lines.join(","),
-      hits: String(q.hits),
-      fills: String(q.fills),
-      levels: String(q.levels),
-      anchors: q.anchors.join(","),
-      ...(q.formula ? { formula: q.formula } : {}),
-      ...(q.until ? { until: q.until } : { live_bar: "true" }),
-      ...(again ? { again: "true" } : {}),
-      ...(q.compare ? { compare: q.compare } : {}),
-      ...(q.ext === false ? { ext: "false" } : {}),
-      ...(q.day ? { day: q.day } : {}),
-    });
-    for (const x of q.panes ?? []) p.append("pane", x);
-    return request<ChartData>(`/api/chart/${enc(ticker)}?${p}`);
-  },
+  chart: (ticker: string, q: ChartQuery, again = false) => request<ChartData>(chartPath(ticker, q, again)),
   addLine: (ticker: string, body: { x0: string; y0: number; x1: string; y1: number; label?: string; extend: boolean }) =>
     post<{ mark_id: string }>(`/api/chart/${enc(ticker)}/lines`, body),
   drawings: (ticker: string) => request<Drawing[]>(`/api/chart/${enc(ticker)}/drawings`),
@@ -1378,7 +1391,11 @@ export const api = {
   saveScan: (name: string, values: Record<string, unknown>) =>
     post<{ saved: boolean; message: string; diff: string }>(`/api/scans/${enc(name)}`, { values }),
   commitScan: (name: string) => post<{ ok: boolean; message: string }>(`/api/scans/${enc(name)}/commit`, {}),
-  pull: () => post<{ ok: boolean; message: string }>("/api/sync/pull", {}),
+  pull: () =>
+    post<{ ok: boolean; message: string }>("/api/sync/pull", {}).then((r) => {
+      if (!/up to date/i.test(r.message)) forget(); // new data may be here
+      return r;
+    }),
   push: () => post<{ ok: boolean; message: string }>("/api/sync/push", {}),
   marketPage: (p: Record<string, string>) =>
     request<MarketPage>(`/api/market/page?${new URLSearchParams(p)}`),

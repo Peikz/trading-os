@@ -420,6 +420,8 @@ describe("ChartWorkspace, the keys of Today, setups and a replayed trade", () =>
     return calls;
   };
   const frame = (calls: { url: string }[]) => new URLSearchParams(calls.filter((c) => c.url.startsWith(`/api/chart/${A}?`)).pop()!.url.split("?")[1]).get("timeframe");
+  // Bars already shown come from memory (kept.ts), so without a request: look at the button
+  const daily = () => expect(screen.getByRole("button", { name: "D" })).toHaveAttribute("aria-pressed", "true");
 
   it("steps the bars with W, opens a comment with N, and takes the position tool with T", async () => {
     const calls = await open();
@@ -432,7 +434,7 @@ describe("ChartWorkspace, the keys of Today, setups and a replayed trade", () =>
     fireEvent.keyDown(window, { key: "w" });
     await waitFor(() => expect(frame(calls)).toBe("Monthly"));
     fireEvent.keyDown(window, { key: "w" });
-    await waitFor(() => expect(frame(calls)).toBe("Daily"));
+    await waitFor(daily);
   });
 
   it("saves the look under a name and puts it back", async () => {
@@ -443,9 +445,9 @@ describe("ChartWorkspace, the keys of Today, setups and a replayed trade", () =>
     fireEvent.change(screen.getByLabelText("Name of the setup"), { target: { value: "Swing" } });
     fireEvent.click(screen.getByRole("button", { name: "Save this chart" }));
     fireEvent.click(screen.getByRole("button", { name: "D" }));
-    await waitFor(() => expect(frame(calls)).toBe("Daily"));
+    await waitFor(daily);
     fireEvent.click(screen.getByRole("button", { name: "Swing" }));
-    await waitFor(() => expect(frame(calls)).toBe("Weekly"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "W" })).toHaveAttribute("aria-pressed", "true"));
     fireEvent.click(screen.getByRole("button", { name: "Remove the setup Swing" }));
     expect(screen.queryByRole("button", { name: "Swing" })).not.toBeInTheDocument();
   });
@@ -477,5 +479,19 @@ describe("ChartWorkspace, the keys of Today, setups and a replayed trade", () =>
     render(<ChartWorkspace params={new URLSearchParams({ s: A, replay: "2026-05-31" })} />);
     await waitFor(() => expect(calls.some((c) => c.url.startsWith(`/api/chart/${A}?`) && c.url.includes("until=2026-05-31") && c.url.includes("fills=true"))).toBe(true));
     expect(window.location.hash).not.toContain("replay");
+  });
+});
+
+describe("ChartWorkspace, the next stocks of the list", () => {
+  it("loads the next one ahead, so that stepping to it asks for no chart", async () => {
+    const calls = routes();
+    render(<ChartWorkspace params={new URLSearchParams({ s: A, list: "hits" })} />);
+    const charts = () => calls.map((c) => c.url).filter((u) => /^\/api\/chart\/[^/?]+\?/.test(u) && !u.includes("again=true"));
+    await waitFor(() => expect(charts().some((u) => !u.startsWith(`/api/chart/${A}?`))).toBe(true), { timeout: 3000 });
+    const asked = charts();
+    fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() => expect(document.querySelector(".ws-chart")).not.toHaveClass("stale"));
+    const next = asked.find((u) => !u.startsWith(`/api/chart/${A}?`))!;
+    expect(charts().filter((u) => u === next)).toHaveLength(1);
   });
 });

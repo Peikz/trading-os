@@ -13,7 +13,7 @@ import { api, type ChartQuery } from "../api";
 import { DrawChart, type Point, type Tool } from "../components/DrawChart";
 import { type Drawing, MINUTES, visibleOn } from "../drawings/model";
 import { useDrawings } from "../drawings/useDrawings";
-import { useChartData, useQuotes } from "../live/useLive";
+import { useAhead, useChartData, useQuotes } from "../live/useLive";
 import { dropParam, setActive, syncFromRoute, useActive } from "../shell/active";
 import { CHART_FORMULA_KEY, CHART_LOG_KEY, CHART_PANES_KEY, CHART_SECOND_KEY, CHART_SHOW_KEY, CHART_SIDES_KEY, DRAW_MAGNET_KEY, MAX_PANES, type MoreCharts, readChartShow, readPref, useArrowKeys, usePref, writePref } from "../shell/prefs";
 import { nameOf, useNames } from "../shell/symbols";
@@ -184,6 +184,12 @@ export function ChartWorkspace({ params }: { params: URLSearchParams }) {
   const asked = useMemo(() => (past ? { ...q, until: past, fills: q.fills || review } : q), [q, past, review]);
   const { data, error } = useChartData(symbol, asked, version);
   const minutes = q.timeframe in MINUTES;
+  // The stocks beside this one in the list: the next two, then the one before
+  const beside = useMemo(
+    () => (at < 0 || minutes ? [] : [at + 1, at + 2, at - 1].flatMap((i) => rows[i]?.ticker ?? [])),
+    [rows, at, minutes],
+  );
+  useAhead(beside, asked, data?.ticker === symbol);
   // Another stock, or back to days: the newest bars again
   useEffect(() => setQ((x) => (x.day ? { ...x, day: undefined } : x)), [symbol, minutes]);
   const [log, setLog] = usePref<boolean>(CHART_LOG_KEY, false);
