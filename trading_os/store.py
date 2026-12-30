@@ -183,6 +183,7 @@ AUDIT_COLUMNS = [
     # On the 1-month gainers list in the last 63 sessions, holdout H12 (`gainers_mark`)
     "gainers_1m",
     "gainers_note",
+    "grade_before_gainers",  # MA-surf's grade without the list (Emil, 30 Dec 2026)
     # Take or skip by the frozen second opinion, holdout H14 (`second_opinion`)
     "opinion_take",
     "opinion_score",

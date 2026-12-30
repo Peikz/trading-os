@@ -1,5 +1,7 @@
 """The 1-month gainers mark on our setups (Emil, 26 Dec 2026: "as a note if not a grade").
-A note only: it changes no grade, score, size, threshold or filter. Tracked as holdout "H12".
+A note, tracked as holdout "H12". On MA-surf it also decides the grade (Emil, 30 Dec 2026):
+an A whose stock is not on the list becomes C (config `qm_surf.gainers_off`, `grade_live`).
+On the other setups it changes no grade, score, size, threshold or filter.
 
 The list is made after the close of every fifth session, counted from `ANCHOR` as in the study
 (data repo docs/research/2026-12-26-c395-gainers-list.md): stocks over $5 with $10M+ a day over
@@ -43,6 +45,7 @@ STUDY = {
     "ma_surf": (0.81, -0.15),
 }
 HELPED = ("ep_ah", "ep9m_pace", "ma_surf")
+BEFORE = "grade_before_gainers"  # the grade without the list, on MA-surf (H12-H15 count these)
 TICKERS = Path("data") / "ep_enrich" / "tickers.parquet"  # Massive's list, with the type
 STOCK_TYPES = ("CS", "ADRC", "ADRP", "ADRS", "OS", "GDR", "NYRS")
 COLUMNS = ["ticker", "open", "high", "low", "close", "volume"]
@@ -161,8 +164,8 @@ def attach(
     names: set[str],
     today: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """`gainers_1m` and `gainers_note` on the hits of the five setups; other frames, and rows
-    carried over from an earlier run, go out unchanged."""
+    """`gainers_1m` on the hits of the five setups, before they are graded; other frames, and
+    rows carried over from an earlier run, go out unchanged."""
     out = dict(results)
     cache: dict[dt.date, dict] = {}
     for name in SCANS:
@@ -174,10 +177,26 @@ def attach(
             bars = today if last == session else None
             cache[last] = lists(data_dir, cfg, last, names, bars)
         marks = [mark(cache[last], str(t)) for t in hits["ticker"]]
-        grades = hits["grade"] if "grade" in hits else [None] * len(hits)
+        out[name] = hits.assign(gainers_1m=pd.array(marks, dtype="boolean"))
+    return out
+
+
+def with_notes(results: Mapping[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    """`gainers_note` on the marked hits, once they have their grade. An MA-surf the list took
+    from A to C keeps its note, so the reason is seen."""
+    out = dict(results)
+    for name in SCANS:
+        hits = results.get(name)
+        if hits is None or "gainers_1m" not in hits or "gainers_note" in hits:
+            continue
+        none = [None] * len(hits)
+        grades = hits.get("grade", none)
+        before = hits.get(BEFORE, none)
         out[name] = hits.assign(
-            gainers_1m=pd.array(marks, dtype="boolean"),
-            gainers_note=[note(name, g, m) for g, m in zip(grades, marks, strict=True)],
+            gainers_note=[
+                note(name, b if isinstance(b, str) else g, m)
+                for g, b, m in zip(grades, before, hits["gainers_1m"], strict=True)
+            ]
         )
     return out
 

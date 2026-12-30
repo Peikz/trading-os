@@ -116,3 +116,30 @@ def test_an_own_plan_rule_takes_only_the_order_stop_and_the_trail():
     bad["grading"]["quality"]["qm_surf"]["hold_sessions"] = 21
     with pytest.raises(ConfigError, match="unknown keys"):
         parse_config(bad)
+
+
+def by_list(mark, spy=1.0):
+    marks = pd.array([mark], dtype="boolean")
+    return grade_live.grade_hits(
+        hits().assign(gainers_1m=marks), "ma_surf", load_config(), {"mkt_spy_above_ma200": spy},
+        pd.DataFrame(), growth(), slot="eod",
+    ).iloc[0]  # fmt: skip
+
+
+def test_an_a_off_the_1_month_gainers_list_is_c():
+    on, off, unknown = by_list(True), by_list(False), by_list(None)
+    assert on["grade"] == "A" and "gainers" not in on["grade_why"]
+    assert off["grade"] == "C" and off["grade_risk_mult"] == 0.0
+    assert off["grade_before_gainers"] == "A"  # the paper tests H12-H15 count it
+    assert "not on the 1-month gainers list: C" in off["grade_why"]
+    assert unknown["grade"] == "A" and "not known" in unknown["grade_why"]
+    assert by_list(True, spy=0.0)["grade"] == "C"  # the list never lifts a grade
+    assert by_list(False, spy=0.0)["grade_before_gainers"] == "C"
+
+
+def test_gainers_off_is_a_known_grade():
+    with open(DEFAULT_PATH, encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh)
+    raw["grading"]["quality"]["qm_surf"]["gainers_off"] = "Z"
+    with pytest.raises(ConfigError, match="gainers_off"):
+        parse_config(raw)
