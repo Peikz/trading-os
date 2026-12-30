@@ -23,11 +23,13 @@ async function chartBox(page: Page) {
 const symbol = (page: Page) => page.locator(".ws-bar .ticker, .ws-phone-head .ticker");
 
 test("daily, weekly and monthly bars", async ({ page }) => {
+  const answerTo = (tf: string) => page.waitForResponse((r) => r.url().includes(`/api/chart/${T}?`) && r.url().includes(`timeframe=${tf}`));
+  const first = answerTo("Daily"); // asked for once: going back to D within a minute is from memory
   await open(page, `chart?s=${T}`);
   const bars = page.getByRole("group", { name: "Bars" });
   const counts: Record<string, number> = {};
   for (const [tf, button] of [["Weekly", "W"], ["Monthly", "M"], ["Daily", "D"]]) {
-    const answer = page.waitForResponse((r) => r.url().includes(`/api/chart/${T}?`) && r.url().includes(`timeframe=${tf}`));
+    const answer = tf === "Daily" ? first : answerTo(tf);
     await bars.getByRole("button", { name: button, exact: true }).click();
     const res = await answer;
     expect(res.status(), `${tf} bars`).toBe(200);

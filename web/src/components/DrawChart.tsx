@@ -396,10 +396,11 @@ export function DrawChart({
     const { chart: c, series } = handle;
     const p = new VolumeProfile(c, series, () => built.current?.data.candles ?? NONE);
     series.attachPrimitive(p);
+    series.applyOptions({}); // putting it on or taking it off does not draw the chart by itself
     return () => {
       if (chart.current !== c) return; // the chart is gone, and it with it
       series.detachPrimitive(p);
-      series.applyOptions({}); // taking it off does not draw the chart again by itself
+      series.applyOptions({});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- new bars are read through `built`
   }, [profile, handle?.chart]);
